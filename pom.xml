@@ -22,7 +22,32 @@
     <properties>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <protege.version>5.6.6</protege.version>
+        <kgcl.version>1.0.3</kgcl.version>
+        <junit.version>5.11.4</junit.version>
+        <!-- The version jackson-dataformat-yaml (used by kgcl-core) is built against. -->
+        <jackson.version>2.22.3</jackson.version>
     </properties>
+
+    <dependencyManagement>
+        <dependencies>
+            <!-- Without this, Maven takes Jackson 2.16.1 from Protégé's dependencies and the bundle
+                 would mix it with jackson-dataformat-yaml 2.22.3. -->
+            <dependency>
+                <groupId>com.fasterxml.jackson</groupId>
+                <artifactId>jackson-bom</artifactId>
+                <version>${jackson.version}</version>
+                <type>pom</type>
+                <scope>import</scope>
+            </dependency>
+            <!-- Protégé ships slf4j as a bundle; a private copy would send our logging nowhere. -->
+            <dependency>
+                <groupId>org.slf4j</groupId>
+                <artifactId>slf4j-api</artifactId>
+                <version>1.7.36</version>
+                <scope>provided</scope>
+            </dependency>
+        </dependencies>
+    </dependencyManagement>
 
     <dependencies>
         <dependency>
@@ -30,6 +55,25 @@
             <artifactId>protege-editor-owl</artifactId>
             <version>${protege.version}</version>
             <scope>provided</scope>
+        </dependency>
+
+        <dependency>
+            <groupId>org.incenp</groupId>
+            <artifactId>kgcl-core</artifactId>
+            <version>${kgcl.version}</version>
+            <exclusions>
+                <exclusion>
+                    <groupId>net.sourceforge.owlapi</groupId>
+                    <artifactId>*</artifactId>
+                </exclusion>
+            </exclusions>
+        </dependency>
+
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <version>${junit.version}</version>
+            <scope>test</scope>
         </dependency>
     </dependencies>
 
@@ -45,6 +89,12 @@
             </plugin>
 
             <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>3.5.2</version>
+            </plugin>
+
+            <plugin>
                 <groupId>org.apache.felix</groupId>
                 <artifactId>maven-bundle-plugin</artifactId>
                 <version>5.1.9</version>
@@ -53,6 +103,19 @@
                     <instructions>
                         <Bundle-SymbolicName>${project.artifactId};singleton:=true</Bundle-SymbolicName>
                         <Bundle-Vendor>Stanford University, Protégé team</Bundle-Vendor>
+                        <Embed-Dependency>*;scope=compile|runtime;inline=false</Embed-Dependency>
+                        <Embed-Transitive>true</Embed-Transitive>
+                        <Export-Package>!*</Export-Package>
+                        <!-- Embedded jars reference packages we never call (e.g. optional Jackson modules). -->
+                        <Import-Package>
+                            org.protege.*,
+                            javax.swing.*,
+                            org.semanticweb.owlapi.*,
+                            org.slf4j.*,
+                            *;resolution:=optional
+                        </Import-Package>
+                        <!-- java.* comes from the JVM; listing it in Import-Package is only valid in newer OSGi. -->
+                        <_noimportjava>true</_noimportjava>
                     </instructions>
                 </configuration>
             </plugin>
