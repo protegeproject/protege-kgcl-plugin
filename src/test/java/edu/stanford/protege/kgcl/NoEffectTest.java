@@ -103,4 +103,12 @@ class NoEffectTest {
         assertTrue(pizza.isSubClassOf("Margherita", "VegetarianPizza"));
         assertEquals(java.util.Set.of("margherita", "Margherita"), pizza.labels("Margherita"));
     }
+
+    @Test
+    void changingADefinitionToItsOwnTextHasNoEffect() {
+        KgclChangeset cs = pizza.prepare("change definition of pizza:Margherita to 'A pizza with tomato and mozzarella.'");
+
+        assertEquals(List.of(true), noEffect(cs));
+        assertEquals(java.util.Set.of("A pizza with tomato and mozzarella."), pizza.values("Margherita", Pizza.DEFINITION));
+    }
 }

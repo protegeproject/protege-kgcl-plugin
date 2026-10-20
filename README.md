@@ -71,11 +71,10 @@ example, deleting a class that does not exist), and turns changes that are alrea
 changes that do nothing. The plugin keeps only OWL changes that change the ontology, and lists the
 others as having no effect, so that the counts the user sees are real.
 
-**Unknown classes are rejected.** KGCL-Java checks some of the classes a change refers to, but not
-all (for example, not the second class of `create edge`), so a typo can silently create a new class. The
-plugin rejects any change that would add an axiom about a class that is neither in the ontology nor
-created by an earlier line (a class deleted by an earlier line counts as gone), and any `create edge` or
-`obsolete … with replacement` whose target is not in the ontology. A rejected change is reported as the user wrote it, even when KGCL-Java
+**Unknown classes are rejected.** KGCL-Java checks the classes it looks up by name in the ontology as
+loaded. The plugin also rejects a change that would add an axiom about a class deleted by an earlier
+line, an obsolete replacement or annotation edge whose target does not exist, and a second creation of
+an entity an earlier line already created. A rejected change is reported as the user wrote it, even when KGCL-Java
 rejected only a part of it, and it contributes no OWL changes.
 
 **A missing final newline is added.** KGCL-Java's grammar wants every line of a multi-line text to end
@@ -85,18 +84,20 @@ with a newline; text typed into a dialog usually doesn't.
 policy; a changeset that uses `AUTOID:` is refused with a message until the plugin is connected to
 Protégé's entity-ID settings.
 
-### Known issues in KGCL-Java 1.0.3
+### Known issues in KGCL-Java 1.0.4
 
 Pinned in `KgclCoreQuirksTest`, so that an upgrade that changes them is noticed:
 
-- `change definition of X to '…'` with the text X already has **deletes** the definition
-  ([gouttegd/kgcl-java#10](https://github.com/gouttegd/kgcl-java/issues/10)).
-- `create edge A rdfs:subClassOf B` does not check that B exists
-  ([gouttegd/kgcl-java#11](https://github.com/gouttegd/kgcl-java/issues/11)); the plugin rejects it.
+- `create edge` rejects a class from an imported ontology, and `owl:Thing`, as "not found in signature":
+  KGCL-Java looks for an edge's classes in the ontology itself, not in its imports.
 - `add definition` on a term that has one adds a second definition.
 - `delete` only knows classes; for a property or an individual it does nothing (reported as no effect).
 - An undeclared prefix (`foo:A`) is reported as a missing class, not as a syntax error; a hyphen in a
   CURIE is a syntax error (use the full IRI).
+
+Fixed in 1.0.4, after being reported: changing a definition to its current text deleted it
+([gouttegd/kgcl-java#10](https://github.com/gouttegd/kgcl-java/issues/10)), and `create edge` did not
+check its second class ([gouttegd/kgcl-java#11](https://github.com/gouttegd/kgcl-java/issues/11)).
 
 ## Building and testing
 
@@ -110,7 +111,7 @@ dependencies, one Jackson version), what it must not embed (the OWL API, slf4j a
 Protégé), and the package imports Protégé's OSGi container resolves. Tests use a small pizza ontology
 under `example.invalid`, like Protégé's own tests.
 
-The bundle embeds KGCL-Java 1.0.3 and its dependencies: LinkML-Java, Dicer, ANTLR 4 runtime, Jackson
+The bundle embeds KGCL-Java 1.0.4 and its dependencies: LinkML-Java, Dicer, ANTLR 4 runtime, Jackson
 and SnakeYAML.
 
 ## License

@@ -12,7 +12,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * One test per KGCL command in kgcl-core 1.0.3's grammar, applied to the pizza test ontology. Each
+ * One test per KGCL command in kgcl-core 1.0.4's grammar, applied to the pizza test ontology. Each
  * test checks the resulting ontology.
  */
 class ChangeTypesTest {
