@@ -1,3 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <plugin>
+    <extension id="menu.ApplyKgcl"
+               point="org.protege.editor.core.application.EditorKitMenuAction">
+        <name value="Apply KGCL..."/>
+        <class value="edu.stanford.protege.kgcl.ApplyKgclAction"/>
+        <toolTip value="Applies KGCL change commands to the active ontology"/>
+        <path value="org.protege.editor.owl.menu.tools/SlotF-D"/>
+        <editorKitId value="OWLEditorKit"/>
+    </extension>
 </plugin>
