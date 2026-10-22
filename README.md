@@ -54,10 +54,13 @@ Copy `target/protege-kgcl-plugin-<version>.jar` into Protégé's `plugins` folde
 **A plugin, not part of Protégé's core.** The KGCL feature, and its dependencies, stay optional, and it
 can be released on its own schedule.
 
-**Not KGCL-Java's `OntologyPatcher`.** `OntologyPatcher` applies changes through the OWL API's ontology
-manager directly, which bypasses Protégé's undo history. The plugin uses KGCL-Java's `DirectOWLTranslator`
-to get the OWL changes and applies them with `OWLModelManager.applyChanges`, so that one KGCL run is one
-undo step. `UndoTest` checks this with Protégé's own history classes.
+**Not KGCL-Java's `OntologyPatcher`.** `OntologyPatcher` translates the changes and applies them in the
+same call. The plugin needs a step in between: to show what a text would do before anything changes, to
+keep a result for every KGCL change, to reject or drop changes that KGCL-Java lets through (see below),
+and to leave out every OWL change of a rejected change. So it uses KGCL-Java's `DirectOWLTranslator` to
+get the OWL changes, and applies them with `OWLModelManager.applyChanges`, which rewrites and minimises
+them as it does for any edit in Protégé. It makes one call per run, so that one KGCL run is one undo
+step. `UndoTest` checks this with Protégé's own history classes.
 
 **Batch semantics.** The whole text is translated before anything is applied. A line can use entities
 created by earlier lines (by ID or by their new label), but does not see the axioms earlier lines add
