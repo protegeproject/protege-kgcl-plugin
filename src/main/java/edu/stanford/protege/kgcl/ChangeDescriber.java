@@ -76,6 +76,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.stream.Collectors;
 
 /**
  * Describes a review item, with one method per KGCL change type: the commands of KGCL-Java's text
@@ -123,6 +124,12 @@ final class ChangeDescriber implements IChangeVisitor<ChangeDescription> {
         this.after = EntityFacts.after(subject, ontology, item.getAddedAxioms(), item.getRemovedAxioms());
         this.added = after.notIn(before);
         this.removed = before.notIn(after);
+        List<Integer> lines = item.getUsesCreatedOn();
+        if (!lines.isEmpty()) {
+            // If that line is rejected (T7.1), this one breaks.
+            warnings.add("Uses an entity created on line" + (lines.size() == 1 ? " " : "s ")
+                         + lines.stream().map(String::valueOf).collect(Collectors.joining(", ")) + ".");
+        }
     }
 
     /**

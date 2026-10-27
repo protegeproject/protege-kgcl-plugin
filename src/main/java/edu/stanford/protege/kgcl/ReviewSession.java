@@ -7,15 +7,19 @@ import org.incenp.obofoundry.kgcl.model.NodeChange;
 import org.incenp.obofoundry.kgcl.model.Node;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLAxiom;
+import org.semanticweb.owlapi.model.OWLDeclarationAxiom;
 import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyChange;
 import org.semanticweb.owlapi.model.OWLOntologyChangeListener;
+import org.semanticweb.owlapi.model.OWLSubClassOfAxiom;
+import org.semanticweb.owlapi.model.parameters.Imports;
 import org.semanticweb.owlapi.reasoner.OWLReasoner;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -23,6 +27,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -111,7 +116,70 @@ public final class ReviewSession {
                                          entitiesOf(subject, d.added, d.removed)));
             }
         });
-        return new ReviewSession(kgcl, ontology, cs, items);
+        return new ReviewSession(kgcl, ontology, cs, linked(items, ontology));
+    }
+
+    /** Adds to each item the entity to follow and the earlier lines it depends on. */
+    private static List<ReviewItem> linked(List<ReviewItem> items, OWLOntology ontology) {
+        // The line that creates each new entity: it declares something not yet in the ontology.
+        Map<IRI, Integer> createdOn = new HashMap<>();
+        for (ReviewItem item : items) {
+            for (OWLAxiom axiom : item.getAddedAxioms()) {
+                if (axiom instanceof OWLDeclarationAxiom) {
+                    IRI iri = ((OWLDeclarationAxiom) axiom).getEntity().getIRI();
+                    if (!inOntology(iri, ontology)) {
+                        createdOn.putIfAbsent(iri, item.getLine());
+                    }
+                }
+            }
+        }
+        List<ReviewItem> linked = new ArrayList<>();
+        for (ReviewItem item : items) {
+            Set<IRI> used = new HashSet<>();
+            if (item.getSubject() != null) {
+                used.add(item.getSubject());
+            }
+            item.getEntities().forEach(entity -> used.add(entity.getIRI()));
+            Set<Integer> lines = new TreeSet<>();
+            for (IRI iri : used) {
+                Integer line = createdOn.get(iri);
+                if (line != null && line < item.getLine()) {
+                    lines.add(line);
+                }
+            }
+            linked.add(item.withLinks(followOf(item.getSubject(), items, ontology, new HashSet<>()),
+                                      new ArrayList<>(lines)));
+        }
+        return linked;
+    }
+
+    /** The entity itself if it is in the ontology, otherwise the nearest parent the list gives it that is. */
+    private static IRI followOf(IRI entity, List<ReviewItem> items, OWLOntology ontology, Set<IRI> seen) {
+        if (entity == null || !seen.add(entity)) {
+            return null;
+        }
+        if (inOntology(entity, ontology)) {
+            return entity;
+        }
+        for (ReviewItem item : items) {
+            for (OWLAxiom axiom : item.getAddedAxioms()) {
+                if (axiom instanceof OWLSubClassOfAxiom) {
+                    OWLSubClassOfAxiom sub = (OWLSubClassOfAxiom) axiom;
+                    if (!sub.getSubClass().isAnonymous() && !sub.getSuperClass().isAnonymous()
+                        && sub.getSubClass().asOWLClass().getIRI().equals(entity)) {
+                        IRI parent = followOf(sub.getSuperClass().asOWLClass().getIRI(), items, ontology, seen);
+                        if (parent != null) {
+                            return parent;
+                        }
+                    }
+                }
+            }
+        }
+        return null;
+    }
+
+    private static boolean inOntology(IRI iri, OWLOntology ontology) {
+        return ontology.containsEntityInSignature(iri, Imports.INCLUDED);
     }
 
     /** An item before it has its position. */

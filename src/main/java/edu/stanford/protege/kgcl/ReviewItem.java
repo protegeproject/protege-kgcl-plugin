@@ -42,9 +42,17 @@ public final class ReviewItem {
     private final List<OWLAxiom> removed;
     private final IRI subject;
     private final Set<OWLEntity> entities;
+    private final IRI follow;
+    private final List<Integer> usesCreatedOn;
 
     ReviewItem(int position, int line, String text, Change change, Status status, String reason,
                List<OWLAxiom> added, List<OWLAxiom> removed, IRI subject, Set<OWLEntity> entities) {
+        this(position, line, text, change, status, reason, added, removed, subject, entities, null, List.of());
+    }
+
+    private ReviewItem(int position, int line, String text, Change change, Status status, String reason,
+                       List<OWLAxiom> added, List<OWLAxiom> removed, IRI subject, Set<OWLEntity> entities,
+                       IRI follow, List<Integer> usesCreatedOn) {
         this.position = position;
         this.line = line;
         this.text = text;
@@ -55,6 +63,14 @@ public final class ReviewItem {
         this.removed = Collections.unmodifiableList(removed);
         this.subject = subject;
         this.entities = Collections.unmodifiableSet(entities);
+        this.follow = follow;
+        this.usesCreatedOn = Collections.unmodifiableList(usesCreatedOn);
+    }
+
+    /** The same item, with what only the whole list can tell. */
+    ReviewItem withLinks(IRI follow, List<Integer> usesCreatedOn) {
+        return new ReviewItem(position, line, text, change, status, reason, added, removed, subject, entities,
+                              follow, usesCreatedOn);
     }
 
     /** 1-based, in the order of the list. */
@@ -112,5 +128,19 @@ public final class ReviewItem {
      */
     public Set<OWLEntity> getEntities() {
         return entities;
+    }
+
+    /**
+     * The entity the class hierarchy should show for this item: the subject when it is in the
+     * ontology, otherwise (an entity this list creates) its nearest parent that is. Null when
+     * there is none, as for a syntax error.
+     */
+    public IRI getFollow() {
+        return follow;
+    }
+
+    /** The earlier lines that create entities this line uses, in order; empty for most lines. */
+    public List<Integer> getUsesCreatedOn() {
+        return usesCreatedOn;
     }
 }
