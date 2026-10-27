@@ -48,17 +48,19 @@ public final class KgclChangeset {
 
     private final List<KGCLSyntaxError> syntaxErrors;
     private final List<Change> changes;
+    private final List<Integer> lines;
     private final List<OWLOntologyChange> owlChanges;
     private final List<RejectedChange> rejectedChanges;
     private final List<Result> results;
     private final Set<String> unallocatedIds;
     private final PrefixManager prefixManager;
 
-    private KgclChangeset(List<KGCLSyntaxError> syntaxErrors, List<Change> changes, List<Result> results,
-                          List<RejectedChange> rejectedChanges, Set<String> unallocatedIds,
-                          PrefixManager prefixManager) {
+    private KgclChangeset(List<KGCLSyntaxError> syntaxErrors, List<Change> changes, List<Integer> lines,
+                          List<Result> results, List<RejectedChange> rejectedChanges,
+                          Set<String> unallocatedIds, PrefixManager prefixManager) {
         this.syntaxErrors = Collections.unmodifiableList(syntaxErrors);
         this.changes = Collections.unmodifiableList(changes);
+        this.lines = Collections.unmodifiableList(lines);
         this.results = Collections.unmodifiableList(results);
         List<OWLOntologyChange> owlChanges = new ArrayList<>();
         results.forEach(r -> owlChanges.addAll(r.owlChanges));
@@ -109,7 +111,7 @@ public final class KgclChangeset {
         // Automatic IDs (AUTOID:...) need an ID policy; until we have one, such changes are refused.
         AutoIDAllocator idAllocator = new AutoIDAllocator(null);
         if (!idAllocator.reallocate(changes)) {
-            return new KgclChangeset(errors, changes, new ArrayList<>(), new ArrayList<>(),
+            return new KgclChangeset(errors, changes, lines, new ArrayList<>(), new ArrayList<>(),
                                      new TreeSet<>(idAllocator.getUnallocatedIDs()), prefixManager);
         }
 
@@ -136,7 +138,7 @@ public final class KgclChangeset {
                 results.add(new Result(change, line, tracker.effective(translated), null, !translated.isEmpty()));
             }
         }
-        return new KgclChangeset(errors, changes, results, rejected, new TreeSet<>(), prefixManager);
+        return new KgclChangeset(errors, changes, lines, results, rejected, new TreeSet<>(), prefixManager);
     }
 
     /** The same axiom changes, made against the ontology itself rather than its indexed view. */
@@ -371,6 +373,11 @@ public final class KgclChangeset {
     /** The parsed KGCL changes, in input order. */
     public List<Change> getChanges() {
         return changes;
+    }
+
+    /** The 1-based line of the KGCL text that the change at this index of {@link #getChanges()} is on. */
+    int getLine(int changeIndex) {
+        return lines.get(changeIndex);
     }
 
     /**
