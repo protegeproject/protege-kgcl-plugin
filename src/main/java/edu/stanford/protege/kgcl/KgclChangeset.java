@@ -11,6 +11,7 @@ import org.incenp.obofoundry.kgcl.model.NodeCreation;
 import org.incenp.obofoundry.kgcl.model.NodeObsoletion;
 import org.incenp.obofoundry.kgcl.owl.DirectOWLTranslator;
 import org.incenp.obofoundry.kgcl.owl.OntologyBasedLabelResolver;
+import org.semanticweb.owlapi.model.AddAxiom;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
 import org.semanticweb.owlapi.model.OWLAnnotationValue;
@@ -22,6 +23,7 @@ import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyChange;
 import org.semanticweb.owlapi.model.PrefixManager;
+import org.semanticweb.owlapi.model.RemoveAxiom;
 import org.semanticweb.owlapi.model.parameters.Imports;
 import org.semanticweb.owlapi.reasoner.OWLReasoner;
 import org.semanticweb.owlapi.util.DefaultPrefixManager;
@@ -99,14 +101,14 @@ public final class KgclChangeset {
         // The translator may reject a part of a change (changing a definition is a removal plus an
         // addition), so its reasons are collected here and recorded against the change as written.
         List<String> reasons = new ArrayList<>();
-        DirectOWLTranslator translator = new DirectOWLTranslator(ontology, reasoner);
+        DirectOWLTranslator translator = new DirectOWLTranslator(ReferenceIndex.wrap(ontology), reasoner);
         translator.addRejectListener((change, reason) -> reasons.add(reason));
         AxiomTracker tracker = new AxiomTracker(ontology);
         List<Result> results = new ArrayList<>();
         List<RejectedChange> rejected = new ArrayList<>();
         for (Change change : changes) {
             int reasonsBefore = reasons.size();
-            List<OWLOntologyChange> translated = change.accept(translator);
+            List<OWLOntologyChange> translated = against(ontology, change.accept(translator));
             String reason = reasons.size() > reasonsBefore
                     ? String.join("; ", new LinkedHashSet<>(reasons.subList(reasonsBefore, reasons.size())))
                     : tracker.problem(change, translated);
@@ -118,6 +120,22 @@ public final class KgclChangeset {
             }
         }
         return new KgclChangeset(errors, changes, results, rejected, new TreeSet<>(), prefixManager);
+    }
+
+    /** The same axiom changes, made against the ontology itself rather than its indexed view. */
+    private static List<OWLOntologyChange> against(OWLOntology ontology, List<OWLOntologyChange> changes) {
+        List<OWLOntologyChange> result = new ArrayList<>();
+        for (OWLOntologyChange change : changes) {
+            if (change.isAddAxiom()) {
+                result.add(new AddAxiom(ontology, change.getAxiom()));
+            } else if (change.isRemoveAxiom()) {
+                result.add(new RemoveAxiom(ontology, change.getAxiom()));
+            } else {
+                // KGCL-Java makes axiom changes only.
+                throw new IllegalStateException("Unexpected change from KGCL-Java: " + change);
+            }
+        }
+        return result;
     }
 
     /**
