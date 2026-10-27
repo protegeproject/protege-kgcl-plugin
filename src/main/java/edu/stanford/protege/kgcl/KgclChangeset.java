@@ -1,7 +1,7 @@
 package edu.stanford.protege.kgcl;
 
 import org.incenp.obofoundry.kgcl.AutoIDAllocator;
-import org.incenp.obofoundry.kgcl.KGCLHelper;
+import org.incenp.obofoundry.kgcl.KGCLReader;
 import org.incenp.obofoundry.kgcl.KGCLSyntaxError;
 import org.incenp.obofoundry.kgcl.KGCLTextTranslator;
 import org.incenp.obofoundry.kgcl.RejectedChange;
@@ -81,11 +81,28 @@ public final class KgclChangeset {
         PrefixManager prefixManager = prefixesOf(ontology);
         // A byte-order mark (written by some Windows editors) would be a syntax error.
         String text = kgcl.startsWith("\uFEFF") ? kgcl.substring(1) : kgcl;
-        // KGCL-Java's grammar wants every line ended, including the last one of a multi-line text.
-        text = text.endsWith("\n") ? text : text + "\n";
+        // Read line by line, so that each change knows its line and an error does not hide the
+        // other lines: KGCL-Java gives a change no line, and reads nothing from a text with an error.
+        KGCLReader reader = new KGCLReader();
+        reader.setPrefixManager(prefixManager);
+        reader.setLabelResolver(new OntologyBasedLabelResolver(ontology));
         List<KGCLSyntaxError> errors = new ArrayList<>();
-        List<Change> changes = KGCLHelper.parse(text, prefixManager, errors,
-                                                new OntologyBasedLabelResolver(ontology));
+        List<Integer> lines = new ArrayList<>();
+        for (KgclLines.Line line : KgclLines.split(text)) {
+            int errorsBefore = reader.getErrors().size();
+            // KGCL-Java's grammar wants every line ended.
+            reader.read(line.text + "\n", false);
+            // An error at the end of the text (an unclosed quote) is on the line after; keep it on this one.
+            int lastLine = line.number + (int) line.text.chars().filter(c -> c == '\n').count();
+            for (KGCLSyntaxError error : reader.getErrors().subList(errorsBefore, reader.getErrors().size())) {
+                errors.add(new KGCLSyntaxError(Math.min(line.number + error.getLine() - 1, lastLine),
+                                               error.getPosition(), error.getMessage()));
+            }
+            while (lines.size() < reader.getChangeSet().size()) {
+                lines.add(line.number);
+            }
+        }
+        List<Change> changes = new ArrayList<>(reader.getChangeSet());
         if (!errors.isEmpty()) {
             return new KgclChangeset(errors, changes, new ArrayList<>(), new ArrayList<>(),
                                      new TreeSet<>(), prefixManager);
@@ -106,7 +123,9 @@ public final class KgclChangeset {
         AxiomTracker tracker = new AxiomTracker(ontology);
         List<Result> results = new ArrayList<>();
         List<RejectedChange> rejected = new ArrayList<>();
-        for (Change change : changes) {
+        for (int i = 0; i < changes.size(); i++) {
+            Change change = changes.get(i);
+            int line = lines.get(i);
             int reasonsBefore = reasons.size();
             List<OWLOntologyChange> translated = against(ontology, change.accept(translator));
             String reason = reasons.size() > reasonsBefore
@@ -114,9 +133,9 @@ public final class KgclChangeset {
                     : tracker.problem(change, translated);
             if (reason != null) {
                 rejected.add(new RejectedChange(change, reason));
-                results.add(new Result(change, new ArrayList<>(), reason, !translated.isEmpty()));
+                results.add(new Result(change, line, new ArrayList<>(), reason, !translated.isEmpty()));
             } else {
-                results.add(new Result(change, tracker.effective(translated), null, !translated.isEmpty()));
+                results.add(new Result(change, line, tracker.effective(translated), null, !translated.isEmpty()));
             }
         }
         return new KgclChangeset(errors, changes, results, rejected, new TreeSet<>(), prefixManager);
@@ -278,12 +297,15 @@ public final class KgclChangeset {
     /** What one KGCL change does. */
     public static final class Result {
         private final Change change;
+        private final int line;
         private final List<OWLOntologyChange> owlChanges;
         private final String rejection;
         private final boolean translated;
 
-        private Result(Change change, List<OWLOntologyChange> owlChanges, String rejection, boolean translated) {
+        private Result(Change change, int line, List<OWLOntologyChange> owlChanges, String rejection,
+                       boolean translated) {
             this.change = change;
+            this.line = line;
             this.owlChanges = Collections.unmodifiableList(owlChanges);
             this.rejection = rejection;
             this.translated = translated;
@@ -291,6 +313,11 @@ public final class KgclChangeset {
 
         public Change getChange() {
             return change;
+        }
+
+        /** The 1-based line of the KGCL text that the change is on. */
+        public int getLine() {
+            return line;
         }
 
         /** The OWL changes that actually change the ontology. */
