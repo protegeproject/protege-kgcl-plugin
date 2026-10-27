@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SourceLinesTest {
@@ -74,6 +75,16 @@ class SourceLinesTest {
 
         assertEquals(List.of(2), errorLines(cs));
         assertEquals(2, cs.getChanges().size());
+        assertEquals(List.of(1, 3), lines(cs));
+        assertFalse(cs.canApply(), "nothing is applied until every line is fixed");
+    }
+
+    @Test
+    void theApplyDialogStillShowsOnlyTheErrors() {
+        KgclChangeset cs = pizza.prepare("create exact synonym 'a' for pizza:Margherita\n"
+                                         + "renam pizza:Margherita from 'margherita' to 'x'\n");
+
+        assertTrue(ChangesetReport.details(cs, Object::toString).lines().allMatch(l -> l.startsWith("line 2")));
     }
 
     @Test

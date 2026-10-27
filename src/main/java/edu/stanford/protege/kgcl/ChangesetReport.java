@@ -65,7 +65,7 @@ final class ChangesetReport {
 
     /**
      * Lists every problem, then the changes without effect, then every OWL change ("+" added,
-     * "-" removed).
+     * "-" removed). With syntax errors, lists only those.
      *
      * @param renderAxiom How to show an axiom; in Protégé, the user's chosen entity rendering.
      */
@@ -73,6 +73,10 @@ final class ChangesetReport {
         StringBuilder sb = new StringBuilder();
         for (KGCLSyntaxError error : cs.getSyntaxErrors()) {
             sb.append(error).append('\n');
+        }
+        if (!cs.getSyntaxErrors().isEmpty()) {
+            // Nothing can be applied, so the Apply dialog shows only what to fix.
+            return sb.toString();
         }
         for (String id : cs.getUnallocatedIds()) {
             sb.append("Unsupported automatic ID: ").append(id).append('\n');

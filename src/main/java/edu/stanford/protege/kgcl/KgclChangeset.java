@@ -102,11 +102,9 @@ public final class KgclChangeset {
                 lines.add(line.number);
             }
         }
+        // The lines that were read are previewed even when others have errors, but nothing can
+        // be applied until every line is fixed (canApply).
         List<Change> changes = new ArrayList<>(reader.getChangeSet());
-        if (!errors.isEmpty()) {
-            return new KgclChangeset(errors, changes, new ArrayList<>(), new ArrayList<>(),
-                                     new TreeSet<>(), prefixManager);
-        }
 
         // Automatic IDs (AUTOID:...) need an ID policy; until we have one, such changes are refused.
         AutoIDAllocator idAllocator = new AutoIDAllocator(null);
@@ -375,7 +373,10 @@ public final class KgclChangeset {
         return changes;
     }
 
-    /** One result per KGCL change, in input order. Empty when there are syntax errors or AUTOIDs. */
+    /**
+     * One result per KGCL change that was read, in input order, also when other lines have syntax
+     * errors. Empty when there are AUTOIDs.
+     */
     public List<Result> getResults() {
         return results;
     }
