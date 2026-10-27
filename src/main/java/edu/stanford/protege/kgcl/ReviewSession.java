@@ -10,31 +10,42 @@ import org.semanticweb.owlapi.model.OWLAxiom;
 import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyChange;
+import org.semanticweb.owlapi.model.OWLOntologyChangeListener;
 import org.semanticweb.owlapi.reasoner.OWLReasoner;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * A change list opened for review: one {@link ReviewItem} per line, in the order of the text.
  * Opening it previews every line without applying anything. The review view, and later
- * accept/reject (T7.1) and the chat panel, only read it.
+ * accept/reject (T7.1) and the chat panel, only read it. It watches the ontology until
+ * {@link #close()}, to say when the preview is out of date.
  */
 public final class ReviewSession {
 
+    private final String kgcl;
     private final OWLOntology ontology;
     private final KgclChangeset changeset;
     private final List<ReviewItem> items;
     private final Map<ReviewItem.Status, Integer> counts;
+    private final Set<OWLOntology> watched;
+    private final OWLOntologyChangeListener changeListener = this::ontologiesChanged;
+    private final List<Runnable> outOfDateListeners = new CopyOnWriteArrayList<>();
+    private volatile boolean outOfDate;
+    private boolean closed;
 
-    private ReviewSession(OWLOntology ontology, KgclChangeset changeset, List<ReviewItem> items) {
+    private ReviewSession(String kgcl, OWLOntology ontology, KgclChangeset changeset, List<ReviewItem> items) {
+        this.kgcl = kgcl;
         this.ontology = ontology;
         this.changeset = changeset;
         this.items = Collections.unmodifiableList(items);
@@ -44,6 +55,9 @@ public final class ReviewSession {
         }
         items.forEach(item -> counts.merge(item.getStatus(), 1, Integer::sum));
         this.counts = Collections.unmodifiableMap(counts);
+        // The preview also read the imported ontologies.
+        this.watched = new HashSet<>(ontology.getImportsClosure());
+        ontology.getOWLOntologyManager().addOntologyChangeListener(changeListener);
     }
 
     /**
@@ -97,7 +111,7 @@ public final class ReviewSession {
                                          entitiesOf(subject, d.added, d.removed)));
             }
         });
-        return new ReviewSession(ontology, cs, items);
+        return new ReviewSession(kgcl, ontology, cs, items);
     }
 
     /** An item before it has its position. */
@@ -154,6 +168,55 @@ public final class ReviewSession {
         used.stream().filter(e -> e.getIRI().equals(subject)).forEach(entities::add);
         entities.addAll(used);
         return entities;
+    }
+
+    private void ontologiesChanged(List<? extends OWLOntologyChange> changes) {
+        if (outOfDate || changes.stream().noneMatch(change -> watched.contains(change.getOntology()))) {
+            return;
+        }
+        outOfDate = true;
+        outOfDateListeners.forEach(Runnable::run);
+    }
+
+    /**
+     * True once the ontology (or one it imports) has changed since the session was opened,
+     * including by applying this list. The items may then be wrong; {@link #recheck} makes a new
+     * session. Nothing is re-checked automatically.
+     */
+    public boolean isOutOfDate() {
+        return outOfDate;
+    }
+
+    /**
+     * Runs once, when the session becomes out of date, on the thread that changed the ontology
+     * (in Protégé, the Swing event thread).
+     */
+    public void addOutOfDateListener(Runnable listener) {
+        outOfDateListeners.add(listener);
+    }
+
+    public void removeOutOfDateListener(Runnable listener) {
+        outOfDateListeners.remove(listener);
+    }
+
+    /** Previews the same text again against the ontology as it is now, and closes this session. */
+    public ReviewSession recheck(OWLReasoner reasoner) {
+        close();
+        return open(kgcl, ontology, reasoner);
+    }
+
+    /** Stops watching the ontology. Call it when the session is no longer shown. */
+    public void close() {
+        if (!closed) {
+            closed = true;
+            ontology.getOWLOntologyManager().removeOntologyChangeListener(changeListener);
+            outOfDateListeners.clear();
+        }
+    }
+
+    /** The KGCL text the session was opened with. */
+    public String getText() {
+        return kgcl;
     }
 
     public OWLOntology getOntology() {
