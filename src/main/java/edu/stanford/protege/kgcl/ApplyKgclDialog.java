@@ -1,6 +1,5 @@
 package edu.stanford.protege.kgcl;
 
-import org.protege.editor.owl.model.ChangeListMinimizer;
 import org.protege.editor.owl.model.OWLModelManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -125,17 +124,8 @@ final class ApplyKgclDialog extends JDialog {
         // Prepare again: the ontology may have been edited since the check.
         KgclChangeset cs = prepareAndShow();
         apply.setEnabled(false);
-        if (!cs.canApply()) {
-            setStatus("Nothing applied. " + ChangesetReport.summary(cs));
-            return;
-        }
-        // Protégé applies the changes after the same minimisation, so this is what it will apply.
-        int applied = new ChangeListMinimizer().getMinimisedChanges(cs.getOwlChanges()).size();
         try {
-            if (applied > 0) {
-                modelManager.applyChanges(cs.getOwlChanges());
-            }
-            setStatus(ChangesetReport.applied(cs, applied));
+            setStatus(KgclApplier.apply(modelManager, cs));
         } catch (RuntimeException e) {
             logger.error("Applying KGCL changes failed", e);
             setStatus(ChangesetReport.applyFailed(e));
