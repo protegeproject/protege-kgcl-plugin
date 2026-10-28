@@ -77,6 +77,21 @@ class ReviewLinksTest {
     }
 
     @Test
+    void manyNewClassesAreLinkedQuickly() {
+        // Found in Protégé: looking up each new class's parents in every line made 20,000 lines take ~12 s.
+        StringBuilder kgcl = new StringBuilder();
+        for (int i = 0; i < 20_000; i++) {
+            kgcl.append("create class pizza:New").append(i).append(" 'new ").append(i).append("'\n");
+        }
+        long start = System.nanoTime();
+        List<ReviewItem> items = items(kgcl.toString());
+        long millis = (System.nanoTime() - start) / 1_000_000;
+
+        assertEquals(20_000, items.size());
+        assertTrue(millis < 5_000, "took " + millis + " ms");
+    }
+
+    @Test
     void theDescriptionSaysSo() {
         List<ReviewItem> items = items("create class pizza:Hawaiian 'hawaiian'\n"
                                        + "create edge pizza:Hawaiian rdfs:subClassOf pizza:NamedPizza");

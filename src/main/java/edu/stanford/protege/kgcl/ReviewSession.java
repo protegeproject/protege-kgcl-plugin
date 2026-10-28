@@ -158,6 +158,19 @@ public final class ReviewSession {
                 }
             }
         }
+        // The parents the list gives each class, collected once: looking them up per item is quadratic.
+        Map<IRI, List<IRI>> parents = new HashMap<>();
+        for (ReviewItem item : items) {
+            for (OWLAxiom axiom : item.getAddedAxioms()) {
+                if (axiom instanceof OWLSubClassOfAxiom) {
+                    OWLSubClassOfAxiom sub = (OWLSubClassOfAxiom) axiom;
+                    if (!sub.getSubClass().isAnonymous() && !sub.getSuperClass().isAnonymous()) {
+                        parents.computeIfAbsent(sub.getSubClass().asOWLClass().getIRI(), k -> new ArrayList<>())
+                               .add(sub.getSuperClass().asOWLClass().getIRI());
+                    }
+                }
+            }
+        }
         List<ReviewItem> linked = new ArrayList<>();
         for (ReviewItem item : items) {
             Set<IRI> used = new HashSet<>();
@@ -172,32 +185,24 @@ public final class ReviewSession {
                     lines.add(line);
                 }
             }
-            linked.add(item.withLinks(followOf(item.getSubject(), items, ontology, new HashSet<>()),
+            linked.add(item.withLinks(followOf(item.getSubject(), parents, ontology, new HashSet<>()),
                                       new ArrayList<>(lines)));
         }
         return linked;
     }
 
     /** The entity itself if it is in the ontology, otherwise the nearest parent the list gives it that is. */
-    private static IRI followOf(IRI entity, List<ReviewItem> items, OWLOntology ontology, Set<IRI> seen) {
+    private static IRI followOf(IRI entity, Map<IRI, List<IRI>> parents, OWLOntology ontology, Set<IRI> seen) {
         if (entity == null || !seen.add(entity)) {
             return null;
         }
         if (inOntology(entity, ontology)) {
             return entity;
         }
-        for (ReviewItem item : items) {
-            for (OWLAxiom axiom : item.getAddedAxioms()) {
-                if (axiom instanceof OWLSubClassOfAxiom) {
-                    OWLSubClassOfAxiom sub = (OWLSubClassOfAxiom) axiom;
-                    if (!sub.getSubClass().isAnonymous() && !sub.getSuperClass().isAnonymous()
-                        && sub.getSubClass().asOWLClass().getIRI().equals(entity)) {
-                        IRI parent = followOf(sub.getSuperClass().asOWLClass().getIRI(), items, ontology, seen);
-                        if (parent != null) {
-                            return parent;
-                        }
-                    }
-                }
+        for (IRI parent : parents.getOrDefault(entity, List.of())) {
+            IRI found = followOf(parent, parents, ontology, seen);
+            if (found != null) {
+                return found;
             }
         }
         return null;
