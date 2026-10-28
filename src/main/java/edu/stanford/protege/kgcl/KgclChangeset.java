@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
 
 /**
  * A KGCL text parsed and translated into OWL changes for one ontology, without applying them.
@@ -78,6 +79,7 @@ public final class KgclChangeset {
      * @param kgcl     The KGCL instructions.
      * @param ontology The ontology the changes are meant for. It is only read.
      * @param reasoner A reasoner over that ontology; only some changes need it (deepen, shallow).
+     * @throws java.util.concurrent.CancellationException If the thread is interrupted.
      */
     public static KgclChangeset prepare(String kgcl, OWLOntology ontology, OWLReasoner reasoner) {
         PrefixManager prefixManager = prefixesOf(ontology);
@@ -91,6 +93,7 @@ public final class KgclChangeset {
         List<KGCLSyntaxError> errors = new ArrayList<>();
         List<Integer> lines = new ArrayList<>();
         for (KgclLines.Line line : KgclLines.split(text)) {
+            checkCancelled();
             int errorsBefore = reader.getErrors().size();
             // KGCL-Java's grammar wants every line ended.
             reader.read(line.text + "\n", false);
@@ -124,6 +127,7 @@ public final class KgclChangeset {
         List<Result> results = new ArrayList<>();
         List<RejectedChange> rejected = new ArrayList<>();
         for (int i = 0; i < changes.size(); i++) {
+            checkCancelled();
             Change change = changes.get(i);
             int line = lines.get(i);
             int reasonsBefore = reasons.size();
@@ -139,6 +143,16 @@ public final class KgclChangeset {
             }
         }
         return new KgclChangeset(errors, changes, lines, results, rejected, new TreeSet<>(), prefixManager);
+    }
+
+    /**
+     * Stops a preview whose thread was interrupted (Cancel in the review view). A preview of a
+     * long list runs in the background; nothing has been applied, so stopping is safe.
+     */
+    static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("KGCL preview cancelled");
+        }
     }
 
     /** The same axiom changes, made against the ontology itself rather than its indexed view. */

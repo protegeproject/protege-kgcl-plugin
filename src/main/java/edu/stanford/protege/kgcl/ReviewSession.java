@@ -29,6 +29,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A change list opened for review: one {@link ReviewItem} per line, in the order of the text.
@@ -66,14 +67,38 @@ public final class ReviewSession {
     }
 
     /**
-     * Previews a KGCL text against an ontology. The ontology is only read.
+     * Previews a KGCL text against an ontology. The ontology is only read. May run on a
+     * background thread; interrupting it stops the preview.
      *
      * @param reasoner A reasoner over the ontology; only deepen and shallow need it.
+     * @throws java.util.concurrent.CancellationException If the thread is interrupted.
      */
     public static ReviewSession open(String kgcl, OWLOntology ontology, OWLReasoner reasoner) {
+        // The preview may run in the background while the user edits: an edit made meanwhile
+        // makes the new session out of date at once.
+        Set<OWLOntology> watched = new HashSet<>(ontology.getImportsClosure());
+        AtomicBoolean changed = new AtomicBoolean();
+        OWLOntologyChangeListener meanwhile = changes -> {
+            if (changes.stream().anyMatch(change -> watched.contains(change.getOntology()))) {
+                changed.set(true);
+            }
+        };
+        ontology.getOWLOntologyManager().addOntologyChangeListener(meanwhile);
+        try {
+            ReviewSession session = build(kgcl, ontology, reasoner);
+            if (changed.get()) {
+                session.outOfDate = true;
+            }
+            return session;
+        } finally {
+            ontology.getOWLOntologyManager().removeOntologyChangeListener(meanwhile);
+        }
+    }
+
+    private static ReviewSession build(String kgcl, OWLOntology ontology, OWLReasoner reasoner) {
         KgclChangeset cs = KgclChangeset.prepare(kgcl, ontology, reasoner);
         Map<Integer, String> textOf = new LinkedHashMap<>();
-        for (KgclLines.Line line : KgclLines.split(kgcl.startsWith("﻿") ? kgcl.substring(1) : kgcl)) {
+        for (KgclLines.Line line : KgclLines.split(kgcl.startsWith("\uFEFF") ? kgcl.substring(1) : kgcl)) {
             textOf.put(line.number, line.text.trim());
         }
 

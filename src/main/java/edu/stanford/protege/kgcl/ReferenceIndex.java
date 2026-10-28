@@ -32,7 +32,11 @@ final class ReferenceIndex {
      */
     static OWLOntology wrap(OWLOntology ontology) {
         Map<IRI, Set<OWLAxiom>> byIri = new HashMap<>();
+        int seen = 0;
         for (OWLAxiom axiom : ontology.getAxioms(Imports.INCLUDED)) {
+            if (++seen % 10_000 == 0) {
+                KgclChangeset.checkCancelled();
+            }
             Set<IRI> iris = new HashSet<>();
             axiom.getSignature().forEach(entity -> iris.add(entity.getIRI()));
             if (axiom instanceof OWLAnnotationAssertionAxiom) {
