@@ -8,4 +8,22 @@
         <path value="org.protege.editor.owl.menu.tools/SlotF-D"/>
         <editorKitId value="OWLEditorKit"/>
     </extension>
+
+    <!-- Window → Views → Ontology views → KGCL review. -->
+    <extension id="KgclReview"
+               point="org.protege.editor.core.application.ViewComponent">
+        <label value="KGCL review"/>
+        <class value="edu.stanford.protege.kgcl.KgclReviewView"/>
+        <category value="@org.protege.ontologycategory"/>
+    </extension>
+
+    <!-- A tab with the review next to the class hierarchy. -->
+    <extension id="KgclReviewTab"
+               point="org.protege.editor.core.application.WorkspaceTab">
+        <label value="KGCL Review"/>
+        <class value="edu.stanford.protege.kgcl.KgclReviewTab"/>
+        <editorKitId value="OWLEditorKit"/>
+        <index value="Z"/>
+        <defaultViewConfigFileName value="viewconfig-kgclreviewtab.xml"/>
+    </extension>
 </plugin>

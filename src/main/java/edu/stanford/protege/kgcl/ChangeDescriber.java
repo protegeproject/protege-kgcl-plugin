@@ -114,9 +114,12 @@ final class ChangeDescriber implements IChangeVisitor<ChangeDescription> {
     private final List<Fact> added;
     private final List<Fact> removed;
     private final List<String> warnings = new ArrayList<>();
+    // False for a list row: only the summary is needed, so warnings that scan the ontology are skipped.
+    private final boolean full;
 
-    private ChangeDescriber(ReviewItem item, OWLOntology ontology, Function<IRI, String> names) {
+    private ChangeDescriber(ReviewItem item, OWLOntology ontology, Function<IRI, String> names, boolean full) {
         this.item = item;
+        this.full = full;
         this.ontology = ontology;
         this.names = names;
         this.subject = item.getSubject();
@@ -145,7 +148,15 @@ final class ChangeDescriber implements IChangeVisitor<ChangeDescription> {
         if (item.getSubject() == null) {
             return new ChangeDescription(item, item.getText(), null, null, List.of(), List.of(), false);
         }
-        return item.getChange().accept(new ChangeDescriber(item, ontology, names));
+        return item.getChange().accept(new ChangeDescriber(item, ontology, names, true));
+    }
+
+    /** The one-line summary of {@link #describe}, without the work only the detail needs. */
+    static String summarize(ReviewItem item, OWLOntology ontology, Function<IRI, String> names) {
+        if (item.getStatus() != ReviewItem.Status.WILL_APPLY || item.getSubject() == null) {
+            return item.getText();
+        }
+        return item.getChange().accept(new ChangeDescriber(item, ontology, names, false)).getSummary();
     }
 
     private ChangeDescription described(String summary, Section... first) {
@@ -264,7 +275,7 @@ final class ChangeDescriber implements IChangeVisitor<ChangeDescription> {
     private ChangeDescription deletion() {
         int subclasses = 0;
         int pointers = 0;
-        for (OWLOntology o : ontology.getImportsClosure()) {
+        for (OWLOntology o : full ? ontology.getImportsClosure() : Set.<OWLOntology>of()) {
             for (OWLEntity entity : o.getEntitiesInSignature(subject)) {
                 if (entity.isOWLClass()) {
                     subclasses += o.getSubClassAxiomsForSuperClass(entity.asOWLClass()).size();
