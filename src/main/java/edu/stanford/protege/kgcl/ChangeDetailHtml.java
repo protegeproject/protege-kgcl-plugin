@@ -18,7 +18,9 @@ import java.util.function.Function;
  * written, the reason and warnings), and the before and after of each section side by side.
  * Removed facts are struck through and marked "−", added ones marked "+", so a change does not
  * rest on color alone. When a section swaps one text for another, only the words that differ are
- * marked: struck through before, underlined after. Entities are links whose target is their IRI.
+ * marked: struck through before, underlined after. Parents are drawn as small trees, each parent
+ * with the entity under it, so a move reads as the entity changing places. Entities are links
+ * whose target is their IRI.
  *
  * It only formats a {@link ChangeDescription}; it never reads the ontology.
  */
@@ -82,9 +84,10 @@ final class ChangeDetailHtml {
             List<Fact> was = section.select(before);
             List<Fact> now = section.select(after);
             Map<Fact, String> texts = replacedTexts(was, now);
+            String child = section.getKind() == EntityFacts.Kind.PARENT ? names.apply(before.getSubject()) : null;
             html.append("<tr><td valign='top'><b>").append(escape(section.getTitle())).append("</b></td>");
-            html.append("<td valign='top'>").append(facts(was, now, false, texts)).append("</td>");
-            html.append("<td valign='top'>").append(facts(now, was, true, texts)).append("</td></tr>");
+            html.append("<td valign='top'>").append(facts(was, now, false, texts, child)).append("</td>");
+            html.append("<td valign='top'>").append(facts(now, was, true, texts, child)).append("</td></tr>");
         }
         return html.append("</table></body></html>").toString();
     }
@@ -152,8 +155,11 @@ final class ChangeDetailHtml {
         return token.isBlank() ? escape(token) : "<" + tag + ">" + escape(token) + "</" + tag + ">";
     }
 
-    /** The facts of one side, those missing from the other side marked as added or removed. */
-    private String facts(List<Fact> side, List<Fact> other, boolean after, Map<Fact, String> texts) {
+    /**
+     * The facts of one side, those missing from the other side marked as added or removed. With a
+     * child name, each fact is a parent drawn with the child under it.
+     */
+    private String facts(List<Fact> side, List<Fact> other, boolean after, Map<Fact, String> texts, String child) {
         if (side.isEmpty()) {
             return "<i>none</i>";
         }
@@ -173,6 +179,9 @@ final class ChangeDetailHtml {
             } else {
                 html.append("<font color='").append(REMOVED_COLOR).append("'>− <s>").append(value(fact))
                     .append("</s></font>");
+            }
+            if (child != null) {
+                html.append("<br>&nbsp;&nbsp;&nbsp;\u2514 ").append(escape(child));
             }
         }
         return html.toString();

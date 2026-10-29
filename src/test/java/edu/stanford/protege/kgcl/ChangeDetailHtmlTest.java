@@ -108,6 +108,32 @@ class ChangeDetailHtmlTest {
     }
 
     @Test
+    void aMoveDrawsTheEntityUnderItsOldAndNewParent() {
+        String body = html.beforeAfter(describe("move pizza:American from pizza:NamedPizza to pizza:VegetarianPizza"));
+        String tree = "<br>&nbsp;&nbsp;&nbsp;\u2514 American";
+
+        assertTrue(body.contains("− <s>" + html.link(IRI.create(Pizza.NS + "NamedPizza")) + "</s></font>" + tree),
+                   body);
+        assertTrue(body.contains("+ " + html.link(IRI.create(Pizza.NS + "VegetarianPizza")) + "</font>" + tree),
+                   body);
+    }
+
+    @Test
+    void aParentKeptOnBothSidesIsDrawnUnmarked() {
+        String body = html.beforeAfter(describe("create edge pizza:Margherita rdfs:subClassOf pizza:VegetarianPizza"));
+
+        assertTrue(body.contains("<td valign='top'>" + html.link(IRI.create(Pizza.NS + "NamedPizza"))
+                                 + "<br>&nbsp;&nbsp;&nbsp;\u2514 Margherita"), body);
+    }
+
+    @Test
+    void onlyParentsAreDrawnAsTrees() {
+        String body = html.beforeAfter(describe("create exact synonym 'regina' for pizza:Margherita"));
+
+        assertFalse(body.contains("\u2514"), body);
+    }
+
+    @Test
     void aSynonymShowsItsScope() {
         String body = html.beforeAfter(describe("create exact synonym 'regina' for pizza:Margherita"));
 
