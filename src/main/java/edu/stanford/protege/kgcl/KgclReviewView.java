@@ -107,6 +107,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     private final List<Consumer<ReviewSession>> sessionListeners = new CopyOnWriteArrayList<>();
     private final JPanel extraActions = row();
     private final Consumer<ReviewItem> onData = this::dataChanged;
+    private final DescriptionCache descriptions = new DescriptionCache();
 
     // The text and source of the list being checked or on show, kept for Re-check.
     private String text;
@@ -447,6 +448,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
             old.removeDataListener(onData);
             old.close();
         }
+        descriptions.clear();
         model.setSession(session, this::name);
         session.addDataListener(onData);
         shownText = text;
@@ -520,7 +522,8 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
             // Nothing selected, or a group header.
             detail.clear();
         } else {
-            detail.show(ChangeDescriber.describe(item, model.getSession().getOntology(), this::name));
+            ReviewSession session = model.getSession();
+            detail.show(descriptions.get(item, i -> ChangeDescriber.describe(i, session.getOntology(), this::name)));
         }
         selectionListeners.forEach(listener -> listener.accept(item));
     }
