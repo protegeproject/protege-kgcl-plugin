@@ -6,18 +6,20 @@ import javax.swing.table.AbstractTableModel;
 import java.util.function.Function;
 
 /**
- * The change list of the review view: one row per item. A row's summary is worked out the first
- * time the table shows it, so a long list opens at once.
+ * The change list of the review view: one row per item. A row's entity name and summary are worked
+ * out the first time the table shows them, so a long list opens at once.
  */
 final class ReviewTableModel extends AbstractTableModel {
 
-    static final int POSITION = 0;
-    static final int LINE = 1;
-    static final int STATUS = 2;
-    static final int CHANGE = 3;
-    private static final String[] COLUMNS = {"#", "Line", "Status", "Change"};
+    static final int LINE = 0;
+    static final int STATUS = 1;
+    static final int TYPE = 2;
+    static final int ENTITY = 3;
+    static final int SUMMARY = 4;
+    private static final String[] COLUMNS = {"Line", "Status", "Type", "Entity", "Summary"};
 
     private ReviewSession session;
+    private String[] entityNames = new String[0];
     private String[] summaries = new String[0];
     private Function<IRI, String> names = IRI::toQuotedString;
 
@@ -25,7 +27,9 @@ final class ReviewTableModel extends AbstractTableModel {
     void setSession(ReviewSession session, Function<IRI, String> names) {
         this.session = session;
         this.names = names;
-        this.summaries = new String[session == null ? 0 : session.getItems().size()];
+        int size = session == null ? 0 : session.getItems().size();
+        this.entityNames = new String[size];
+        this.summaries = new String[size];
         fireTableDataChanged();
     }
 
@@ -54,24 +58,37 @@ final class ReviewTableModel extends AbstractTableModel {
 
     @Override
     public Class<?> getColumnClass(int column) {
-        return column == POSITION || column == LINE ? Integer.class : String.class;
+        return column == LINE ? Integer.class : String.class;
     }
 
     @Override
     public Object getValueAt(int row, int column) {
         ReviewItem item = getItem(row);
         switch (column) {
-            case POSITION:
-                return item.getPosition();
             case LINE:
                 return item.getLine();
             case STATUS:
                 return item.getStatus().toString();
+            case TYPE:
+                return typeName(item);
+            case ENTITY:
+                if (entityNames[row] == null) {
+                    entityNames[row] = item.getSubject() == null ? "" : names.apply(item.getSubject());
+                }
+                return entityNames[row];
             default:
                 if (summaries[row] == null) {
                     summaries[row] = ChangeDescriber.summarize(item, session.getOntology(), names);
                 }
                 return summaries[row];
         }
+    }
+
+    /** The change type in words, for example "node rename" for NodeRename; empty for a syntax error. */
+    static String typeName(ReviewItem item) {
+        if (item.getChangeType() == null) {
+            return "";
+        }
+        return item.getChangeType().getSimpleName().replaceAll("(?<=[a-z])(?=[A-Z])", " ").toLowerCase();
     }
 }

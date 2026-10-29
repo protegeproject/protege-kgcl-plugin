@@ -80,9 +80,8 @@ public class KgclReviewView extends AbstractOWLViewComponent {
 
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
-        // Narrow number and status columns; the change gets the rest of the width.
+        // Narrow line and status columns; type, entity and summary share the rest of the width.
         int digits = table.getFontMetrics(table.getFont()).stringWidth("888,888") + 12;
-        fixColumn(ReviewTableModel.POSITION, digits);
         fixColumn(ReviewTableModel.LINE, digits);
         fixColumn(ReviewTableModel.STATUS, table.getFontMetrics(table.getFont()).stringWidth("nothing to do") + 16);
         table.getSelectionModel().addListSelectionListener(e -> {

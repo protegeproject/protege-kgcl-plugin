@@ -26,8 +26,9 @@ class ReviewTableModelTest {
                               + "renam pizza:Pizza from 'pizza' to 'x'"), IRI::getShortForm);
 
         assertEquals(2, model.getRowCount());
-        assertEquals(List.of(1, 1, "will apply", "'margherita' → 'queen margherita'"), row(0));
-        assertEquals(List.of(2, 3, "syntax error", "renam pizza:Pizza from 'pizza' to 'x'"), row(1));
+        assertEquals(List.of(1, "will apply", "node rename", "Margherita", "'margherita' → 'queen margherita'"),
+                     row(0));
+        assertEquals(List.of(3, "syntax error", "", "", "renam pizza:Pizza from 'pizza' to 'x'"), row(1));
     }
 
     @Test
@@ -46,9 +47,18 @@ class ReviewTableModelTest {
         // The full description of a delete counts what still points to the class; the row does not need it.
         model.setSession(open("delete pizza:NamedPizza"), IRI::getShortForm);
 
-        assertEquals("delete NamedPizza (5 axioms)", model.getValueAt(0, ReviewTableModel.CHANGE));
+        assertEquals("delete NamedPizza (5 axioms)", model.getValueAt(0, ReviewTableModel.SUMMARY));
         assertEquals("delete NamedPizza (5 axioms)",
                      ChangeDescriber.describe(model.getItem(0), pizza.ontology, IRI::getShortForm).getSummary());
+    }
+
+    @Test
+    void theTypeIsTheChangeClassInWords() {
+        model.setSession(open("obsolete pizza:American with replacement pizza:Margherita\n"
+                              + "create edge pizza:American rdfs:subClassOf pizza:Pizza"), IRI::getShortForm);
+
+        assertEquals("node obsoletion with direct replacement", model.getValueAt(0, ReviewTableModel.TYPE));
+        assertEquals("edge creation", model.getValueAt(1, ReviewTableModel.TYPE));
     }
 
     private List<Object> row(int row) {
