@@ -87,6 +87,16 @@ final class ReviewTableModel extends AbstractTableModel {
         return rows[row] < 0 ? null : item(rows[row]);
     }
 
+    /** The row showing an item, or -1 when it is filtered out or in a collapsed group. */
+    int rowOf(ReviewItem item) {
+        for (int row = 0; row < rows.length; row++) {
+            if (rows[row] >= 0 && item(rows[row]) == item) {
+                return row;
+            }
+        }
+        return -1;
+    }
+
     /**
      * Groups the rows, or stops grouping with {@link Grouping#NONE}. Groups come in the order of
      * their first item in the current sort, and every group starts expanded.

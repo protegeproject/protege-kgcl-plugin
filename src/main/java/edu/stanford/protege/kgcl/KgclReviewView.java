@@ -11,6 +11,8 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
 import javax.swing.JComponent;
 import javax.swing.JFileChooser;
 import javax.swing.JLabel;
@@ -20,20 +22,28 @@ import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.JTextArea;
+import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.io.IOException;
 import java.text.NumberFormat;
+import java.util.ArrayList;
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
@@ -42,8 +52,12 @@ import java.util.concurrent.ExecutionException;
  * KGCL Review: opens a change list and shows what each line would do to the active ontology,
  * without applying anything until Apply all. The preview runs in the background.
  *
- * Nothing in the toolbar changes size: its two rows have fixed heights, the counts and the source
- * name fixed widths, and the progress bar, Re-check and an empty space share one slot.
+ * Nothing in the toolbar changes size: its three rows have fixed heights, the counts, the source
+ * name, the search field and the grouping fixed widths, and the progress bar, Re-check and an empty
+ * space share one slot.
+ *
+ * The list can be sorted by a click on a column header, filtered by status with the counts' check
+ * boxes, searched, and grouped; a click on a group header collapses or expands the group.
  */
 public class KgclReviewView extends AbstractOWLViewComponent {
 
@@ -52,12 +66,23 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     private static final String WORKING = "working";
     private static final String OUT_OF_DATE = "outOfDate";
 
+    private static final String[] GROUPINGS = {"None", "Type", "Status", "Entity"};
+
     private final ReviewTableModel model = new ReviewTableModel();
-    private final JTable table = new JTable(model);
+    private final TableCellRenderer groupHeader = new ReviewRenderers.GroupHeaderRenderer();
+    private final JTable table = new JTable(model) {
+        @Override
+        public TableCellRenderer getCellRenderer(int row, int column) {
+            return model.isGroupHeader(row) ? groupHeader : super.getCellRenderer(row, column);
+        }
+    };
     private final JTextArea detail = new JTextArea();
     private final JLabel source = new JLabel("No change list");
     private final JLabel message = new JLabel(" ");
-    private final Map<ReviewItem.Status, JLabel> counts = new EnumMap<>(ReviewItem.Status.class);
+    // Each status's count, and whether its lines are shown.
+    private final Map<ReviewItem.Status, JCheckBox> counts = new EnumMap<>(ReviewItem.Status.class);
+    private final JTextField search = new JTextField();
+    private final JComboBox<String> groupBy = new JComboBox<>(GROUPINGS);
     private final CardLayout slotCards = new CardLayout();
     private final JPanel slot = new JPanel(slotCards);
     private final JButton applyAll = new JButton("Apply all");
@@ -80,10 +105,26 @@ public class KgclReviewView extends AbstractOWLViewComponent {
 
         table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         table.setFillsViewportHeight(true);
+        // A group header is drawn across its row, so no line or gap between the cells.
+        table.setShowVerticalLines(false);
+        table.setIntercellSpacing(new Dimension(0, table.getIntercellSpacing().height));
+        table.setRowSorter(new ReviewRowSorter(model, this::rearrange));
         // Narrow line and status columns; type, entity and summary share the rest of the width.
         int digits = table.getFontMetrics(table.getFont()).stringWidth("888,888") + 12;
         fixColumn(ReviewTableModel.LINE, digits);
-        fixColumn(ReviewTableModel.STATUS, table.getFontMetrics(table.getFont()).stringWidth("nothing to do") + 16);
+        fixColumn(ReviewTableModel.STATUS, table.getFontMetrics(table.getFont()).stringWidth("nothing to do") + 34);
+        table.getColumnModel().getColumn(ReviewTableModel.STATUS).setCellRenderer(new ReviewRenderers.StatusRenderer());
+        table.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                if (row >= 0 && model.isGroupHeader(row)) {
+                    // The header stays where it is; only the rows below it come or go.
+                    model.toggleCollapsed(row);
+                    table.setRowSelectionInterval(row, row);
+                }
+            }
+        });
         table.getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 showDetail();
@@ -135,14 +176,16 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         fixWidth(slot, slot.getPreferredSize().width);
 
         fixWidth(source, 180);
-        // Two rows, so the view fits beside the class hierarchy: actions, then counts and messages.
+        // Three rows, so the view fits beside the class hierarchy: actions, counts and messages, then
+        // search and grouping.
         JPanel actions = row(open, paste, Box.createHorizontalStrut(8), source, Box.createHorizontalStrut(8), slot,
                              applyAll, Box.createHorizontalGlue());
         JPanel status = row();
         for (ReviewItem.Status st : ReviewItem.Status.values()) {
-            // Sized for the largest count (an empty label has no height), so nothing shifts as numbers change.
-            JLabel count = new JLabel(st + " 888,888");
+            // Sized for the largest count, so nothing shifts as numbers change. Unticked hides the status's lines.
+            JCheckBox count = new JCheckBox(st + " 888,888", true);
             fixWidth(count, count.getPreferredSize().width + 12);
+            count.addActionListener(e -> rearrange(() -> model.showStatuses(shownStatuses())));
             counts.put(st, count);
             status.add(count);
         }
@@ -153,7 +196,60 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         bar.setBorder(BorderFactory.createEmptyBorder(2, 4, 4, 4));
         bar.add(fixHeight(actions));
         bar.add(fixHeight(status));
+        bar.add(fixHeight(arrange()));
         return bar;
+    }
+
+    private JPanel arrange() {
+        fixWidth(search, 220);
+        search.setToolTipText("Lines whose KGCL, or whose entities' names, IRIs or IDs, contain every word");
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                searched();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                searched();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                searched();
+            }
+        });
+        fixWidth(groupBy, groupBy.getPreferredSize().width);
+        groupBy.addActionListener(e -> rearrange(
+                () -> model.groupBy(ReviewTableModel.Grouping.values()[groupBy.getSelectedIndex()])));
+        return row(new JLabel("Search "), search, Box.createHorizontalStrut(12), new JLabel("Group by "), groupBy,
+                   Box.createHorizontalGlue());
+    }
+
+    private void searched() {
+        rearrange(() -> model.search(search.getText()));
+    }
+
+    private List<ReviewItem.Status> shownStatuses() {
+        List<ReviewItem.Status> shown = new ArrayList<>();
+        counts.forEach((status, box) -> {
+            if (box.isSelected()) {
+                shown.add(status);
+            }
+        });
+        return shown;
+    }
+
+    /** Re-sorts, filters or groups the list, keeping the selected line selected while it is shown. */
+    private void rearrange(Runnable change) {
+        int row = table.getSelectedRow();
+        ReviewItem selected = row < 0 ? null : model.getItem(row);
+        change.run();
+        int now = selected == null ? -1 : model.rowOf(selected);
+        if (now >= 0) {
+            table.setRowSelectionInterval(now, now);
+            table.scrollRectToVisible(table.getCellRect(now, 0, true));
+        }
     }
 
     /** Keeps a row at its preferred height, whatever it shows later. */
@@ -336,6 +432,11 @@ public class KgclReviewView extends AbstractOWLViewComponent {
             return;
         }
         ReviewItem item = model.getItem(table.convertRowIndexToModel(row));
+        if (item == null) {
+            // A group header.
+            detail.setText("");
+            return;
+        }
         StringBuilder sb = new StringBuilder();
         sb.append("Line ").append(item.getLine()).append(": ").append(item.getStatus()).append("\n\n");
         sb.append(item.getText()).append('\n');
@@ -347,7 +448,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     }
 
     private void showCounts(ReviewSession session) {
-        counts.forEach((status, label) -> label.setText(
+        counts.forEach((status, box) -> box.setText(
                 status + " " + numbers.format(session == null ? 0 : session.getCount(status))));
     }
 

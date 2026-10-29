@@ -291,6 +291,20 @@ class ReviewTableModelTest {
         assertThrows(IllegalArgumentException.class, () -> model.getGroupLabel(1));
     }
 
+    @Test
+    void rowOfFindsAnItemOrMinusOneWhenItIsHidden() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        ReviewItem rejected = model.getItem(3);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+
+        assertEquals(6, model.rowOf(rejected));
+        model.toggleCollapsed(5);
+        assertEquals(-1, model.rowOf(rejected));
+        model.groupBy(ReviewTableModel.Grouping.NONE);
+        model.search("margherita");
+        assertEquals(-1, model.rowOf(rejected));
+    }
+
     /** Each row as its line, or a header as "label (size)". */
     private List<Object> rows() {
         List<Object> rows = new ArrayList<>();
