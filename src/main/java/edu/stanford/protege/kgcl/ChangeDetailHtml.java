@@ -3,6 +3,7 @@ package edu.stanford.protege.kgcl;
 import edu.stanford.protege.kgcl.ChangeDescription.Section;
 import edu.stanford.protege.kgcl.EntityFacts.Fact;
 import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLAxiom;
 import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLLiteral;
 import org.semanticweb.owlapi.model.OWLObject;
@@ -15,7 +16,8 @@ import java.util.function.Function;
 
 /**
  * The detail of a review item as HTML for a Swing text pane: a header (status, line, the KGCL as
- * written, the reason and warnings), and the before and after of each section side by side.
+ * written, the reason and warnings), the before and after of each section side by side, and the
+ * axioms that applying the line would remove and add.
  * Removed facts are struck through and marked "−", added ones marked "+", so a change does not
  * rest on color alone. When a section swaps one text for another, only the words that differ are
  * marked: struck through before, underlined after. Parents are drawn as small trees, each parent
@@ -90,6 +92,31 @@ final class ChangeDetailHtml {
             html.append("<td valign='top'>").append(facts(now, was, true, texts, child)).append("</td></tr>");
         }
         return html.append("</table></body></html>").toString();
+    }
+
+    /** The axioms the line would remove, then those it would add, as the objects function writes them. */
+    String axioms(ChangeDescription description) {
+        ReviewItem item = description.getItem();
+        StringBuilder html = new StringBuilder("<html><body>");
+        if (item.getRemovedAxioms().isEmpty() && item.getAddedAxioms().isEmpty()) {
+            html.append("<p>No axioms would change.</p>");
+            return html.append("</body></html>").toString();
+        }
+        axiomList(html, "Removed", item.getRemovedAxioms(), "<font color='" + REMOVED_COLOR + "'>\u2212 <s>",
+                  "</s></font>");
+        axiomList(html, "Added", item.getAddedAxioms(), "<font color='" + ADDED_COLOR + "'>+ ", "</font>");
+        return html.append("</body></html>").toString();
+    }
+
+    private void axiomList(StringBuilder html, String title, List<OWLAxiom> axioms, String open, String close) {
+        if (axioms.isEmpty()) {
+            return;
+        }
+        html.append("<p><b>").append(title).append(" (").append(axioms.size()).append(")</b>");
+        for (OWLAxiom axiom : axioms) {
+            html.append("<br>").append(open).append(escape(objects.apply(axiom))).append(close);
+        }
+        html.append("</p>");
     }
 
     /**

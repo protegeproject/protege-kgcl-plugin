@@ -134,6 +134,32 @@ class ChangeDetailHtmlTest {
     }
 
     @Test
+    void theAxiomsAreListedRemovedFirstWithTheirCounts() {
+        ChangeDescription d = describe("move pizza:American from pizza:NamedPizza to pizza:VegetarianPizza");
+        String axioms = new ChangeDetailHtml(IRI::getShortForm, o -> "AXIOM").axioms(d);
+
+        assertEquals("<html><body><p><b>Removed (1)</b><br><font color='#C62828'>\u2212 <s>AXIOM</s></font></p>"
+                     + "<p><b>Added (1)</b><br><font color='#2E7D32'>+ AXIOM</font></p></body></html>", axioms);
+    }
+
+    @Test
+    void axiomsAreWrittenByTheObjectsFunctionAndEscaped() {
+        ChangeDescription d = describe("create class pizza:Hawaiian 'hawaiian'");
+        String axioms = new ChangeDetailHtml(IRI::getShortForm, o -> "<" + o.getClass().getSimpleName() + ">")
+                .axioms(d);
+
+        assertTrue(axioms.contains("<b>Added (2)</b>"), axioms);
+        assertTrue(axioms.contains("+ &lt;OWLDeclarationAxiomImpl&gt;"), axioms);
+        assertFalse(axioms.contains("Removed"), axioms);
+    }
+
+    @Test
+    void aLineThatChangesNoAxiomSaysSo() {
+        assertEquals("<html><body><p>No axioms would change.</p></body></html>",
+                     html.axioms(describe("delete pizza:Calzone2")));
+    }
+
+    @Test
     void aSynonymShowsItsScope() {
         String body = html.beforeAfter(describe("create exact synonym 'regina' for pizza:Margherita"));
 
