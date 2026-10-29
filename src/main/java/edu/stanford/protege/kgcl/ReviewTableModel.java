@@ -87,6 +87,48 @@ final class ReviewTableModel extends AbstractTableModel {
         return rows[row] < 0 ? null : item(rows[row]);
     }
 
+    /**
+     * The next item row after {@code row} (or the previous one, with a negative step), skipping
+     * group headers; -1 when there is none. From -1 (nothing selected), Next gives the first item
+     * and Previous the last.
+     */
+    int stepFrom(int row, int step) {
+        int direction = step < 0 ? -1 : 1;
+        int next = row < 0 ? (direction > 0 ? 0 : rows.length - 1) : row + direction;
+        while (next >= 0 && next < rows.length) {
+            if (rows[next] >= 0) {
+                return next;
+            }
+            next += direction;
+        }
+        return -1;
+    }
+
+    /** How many item rows there are: the items Previous and Next go through, so not those in collapsed groups. */
+    int getItemCount() {
+        int count = 0;
+        for (int row : rows) {
+            if (row >= 0) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /** The 1-based number of an item row among the item rows; 0 for a group header. */
+    int itemNumber(int row) {
+        if (rows[row] < 0) {
+            return 0;
+        }
+        int number = 0;
+        for (int r = 0; r <= row; r++) {
+            if (rows[r] >= 0) {
+                number++;
+            }
+        }
+        return number;
+    }
+
     /** The row showing an item, or -1 when it is filtered out or in a collapsed group. */
     int rowOf(ReviewItem item) {
         for (int row = 0; row < rows.length; row++) {

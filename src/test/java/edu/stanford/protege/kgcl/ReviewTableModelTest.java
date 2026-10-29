@@ -305,6 +305,58 @@ class ReviewTableModelTest {
         assertEquals(-1, model.rowOf(rejected));
     }
 
+    @Test
+    void stepGoesThroughTheItemRowsSkippingHeaders() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+        // will apply (2), 1, 2, syntax error (1), 3, rejected (1), 4, nothing to do (1), 5
+
+        assertEquals(1, model.stepFrom(-1, 1));
+        assertEquals(2, model.stepFrom(1, 1));
+        assertEquals(4, model.stepFrom(2, 1));
+        assertEquals(2, model.stepFrom(4, -1));
+        assertEquals(-1, model.stepFrom(1, -1));
+        assertEquals(8, model.stepFrom(-1, -1));
+        assertEquals(-1, model.stepFrom(8, 1));
+        // From a header, to the first item below or above it.
+        assertEquals(4, model.stepFrom(3, 1));
+        assertEquals(2, model.stepFrom(3, -1));
+    }
+
+    @Test
+    void stepSkipsCollapsedGroups() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+        model.toggleCollapsed(3);
+
+        assertEquals(List.of("will apply (2)", 1, 2, "syntax error (1)", "rejected (1)", 4, "nothing to do (1)", 5),
+                     rows());
+        assertEquals(5, model.stepFrom(2, 1));
+    }
+
+    @Test
+    void itemNumbersCountOnlyItemRows() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+
+        assertEquals(5, model.getItemCount());
+        assertEquals(0, model.itemNumber(0));
+        assertEquals(1, model.itemNumber(1));
+        assertEquals(3, model.itemNumber(4));
+        assertEquals(5, model.itemNumber(8));
+        model.toggleCollapsed(0);
+        assertEquals(3, model.getItemCount());
+        assertEquals(1, model.itemNumber(2));
+    }
+
+    @Test
+    void stepInAnEmptyListFindsNothing() {
+        model.setSession(null, IRI::getShortForm);
+
+        assertEquals(-1, model.stepFrom(-1, 1));
+        assertEquals(0, model.getItemCount());
+    }
+
     /** Each row as its line, or a header as "label (size)". */
     private List<Object> rows() {
         List<Object> rows = new ArrayList<>();
