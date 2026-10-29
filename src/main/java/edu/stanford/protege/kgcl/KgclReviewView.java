@@ -21,6 +21,8 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
+import javax.swing.KeyStroke;
+import javax.swing.AbstractAction;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
@@ -35,6 +37,7 @@ import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
+import java.awt.event.ActionEvent;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -57,6 +60,10 @@ import java.util.concurrent.ExecutionException;
  *
  * The list can be sorted by a click on a column header, filtered by status with the counts' check
  * boxes, searched, and grouped; a click on a group header collapses or expands the group.
+ *
+ * Previous and Next (or Alt+Up and Alt+Down) step through the lines shown. With Follow in hierarchy
+ * on, Protégé selects the entity of the line under review, after a short pause, so the class
+ * hierarchy and the views that follow the selection show it as it is now.
  */
 public class KgclReviewView extends AbstractOWLViewComponent {
 
@@ -82,6 +89,9 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     private final Map<ReviewItem.Status, JCheckBox> counts = new EnumMap<>(ReviewItem.Status.class);
     private final JTextField search = new JTextField();
     private final JComboBox<String> groupBy = new JComboBox<>(GROUPINGS);
+    private final JLabel position = new JLabel();
+    private final JCheckBox followInHierarchy = new JCheckBox("Follow in hierarchy", true);
+    private final SelectionFollower follower = new SelectionFollower(this::select);
     private final CardLayout slotCards = new CardLayout();
     private final JPanel slot = new JPanel(slotCards);
     private final JButton applyAll = new JButton("Apply all");
@@ -108,6 +118,8 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         table.setShowVerticalLines(false);
         table.setIntercellSpacing(new Dimension(0, table.getIntercellSpacing().height));
         table.setRowSorter(new ReviewRowSorter(model, this::rearrange));
+        // "n of N" changes with the rows (filter, search, collapse) as well as with the selection.
+        model.addTableModelListener(e -> showPosition());
         // Narrow line and status columns; type, entity and summary share the rest of the width.
         int digits = table.getFontMetrics(table.getFont()).stringWidth("888,888") + 12;
         fixColumn(ReviewTableModel.LINE, digits);
@@ -139,6 +151,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         split.setResizeWeight(0.6);
         add(split, BorderLayout.CENTER);
         showCounts(null);
+        showPosition();
     }
 
     private void fixColumn(int column, int width) {
@@ -218,8 +231,67 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         fixWidth(groupBy, groupBy.getPreferredSize().width);
         groupBy.addActionListener(e -> rearrange(
                 () -> model.groupBy(ReviewTableModel.Grouping.values()[groupBy.getSelectedIndex()])));
+        JButton previous = new JButton("Previous");
+        JButton next = new JButton("Next");
+        previous.setToolTipText("The line above (Alt+Up)");
+        next.setToolTipText("The line below (Alt+Down)");
+        previous.addActionListener(e -> step(-1));
+        next.addActionListener(e -> step(1));
+        bindKey("UP", "kgclPrevious", () -> step(-1));
+        bindKey("DOWN", "kgclNext", () -> step(1));
+        // Sized for the largest numbers, so the row does not shift as they change.
+        position.setText("888,888 of 888,888");
+        fixWidth(position, position.getPreferredSize().width + 8);
+        position.setHorizontalAlignment(JLabel.CENTER);
+        followInHierarchy.setToolTipText("Select the entity of the line under review in Protégé");
+        followInHierarchy.addActionListener(e -> {
+            follower.setOn(followInHierarchy.isSelected());
+            if (followInHierarchy.isSelected()) {
+                followSelected();
+            }
+        });
         return row(new JLabel("Search "), search, Box.createHorizontalStrut(12), new JLabel("Group by "), groupBy,
-                   Box.createHorizontalGlue());
+                   Box.createHorizontalStrut(12), previous, position, next, Box.createHorizontalStrut(8),
+                   followInHierarchy, Box.createHorizontalGlue());
+    }
+
+    /** Binds Alt (Option) with a key; on macOS, Java reports Option as Alt and AltGraph, so both. */
+    private void bindKey(String key, String name, Runnable action) {
+        AbstractAction run = new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                action.run();
+            }
+        };
+        // On the table too, whose own key bindings come before the view's while it has the focus.
+        for (JComponent c : new JComponent[]{this, table}) {
+            for (String modifiers : new String[]{"alt ", "alt altGraph "}) {
+                c.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(modifiers + key), name);
+            }
+            c.getActionMap().put(name, run);
+        }
+    }
+
+    /** Selects the next (or, with -1, the previous) line shown, skipping group headers. */
+    private void step(int direction) {
+        int row = model.stepFrom(table.getSelectedRow(), direction);
+        if (row >= 0) {
+            table.setRowSelectionInterval(row, row);
+            table.scrollRectToVisible(table.getCellRect(row, 0, true));
+        }
+    }
+
+    private void showPosition() {
+        int row = table.getSelectedRow();
+        int number = row < 0 || row >= model.getRowCount() ? 0 : model.itemNumber(row);
+        position.setText((number == 0 ? "\u2013" : numbers.format(number)) + " of "
+                         + numbers.format(model.getItemCount()));
+    }
+
+    private void followSelected() {
+        int row = table.getSelectedRow();
+        ReviewItem item = row < 0 ? null : model.getItem(row);
+        follower.follow(item == null ? null : item.getFollow());
     }
 
     private void searched() {
@@ -424,6 +496,8 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     private void showDetail() {
         int row = table.getSelectedRow();
         ReviewItem item = row < 0 ? null : model.getItem(table.convertRowIndexToModel(row));
+        showPosition();
+        followSelected();
         if (item == null) {
             // Nothing selected, or a group header.
             detail.clear();
@@ -459,6 +533,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
 
     @Override
     protected void disposeOWLView() {
+        follower.setOn(false);
         cancel();
         ReviewSession session = model.getSession();
         if (session != null) {

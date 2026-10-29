@@ -46,7 +46,9 @@ final class ChangeDetailHtml {
     /** Status and line, the KGCL line, and the reason or warnings if there are any. */
     String header(ChangeDescription description) {
         ReviewItem item = description.getItem();
-        StringBuilder html = new StringBuilder("<html><body>");
+        // Tight paragraphs, so a status, a two-line KGCL, a reason and a note fit the fixed header.
+        StringBuilder html = new StringBuilder("<html><head><style>p { margin-top: 0; margin-bottom: 4px }</style>"
+                                               + "</head><body>");
         html.append("<p><b>").append(escape(glyph(item.getStatus()))).append(' ')
             .append(escape(item.getStatus().toString())).append("</b> &middot; line ").append(item.getLine())
             .append("</p>");
