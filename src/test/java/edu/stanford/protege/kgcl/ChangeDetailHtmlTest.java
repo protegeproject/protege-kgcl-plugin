@@ -54,9 +54,57 @@ class ChangeDetailHtmlTest {
 
         assertTrue(body.contains("<b>Label</b>"), body);
         // The Italian label is on both sides, unmarked.
-        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#C62828'>− <s>'margherita'</s>"),
+        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#C62828'>− '<s>margherita</s>'"),
                    body);
-        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#2E7D32'>+ 'x'</font>"), body);
+        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#2E7D32'>+ '<u>x</u>'</font>"), body);
+    }
+
+    @Test
+    void wordDiffMarksOnlyTheWordsThatDiffer() {
+        String[] diff = ChangeDetailHtml.wordDiff("A pizza with tomato and mozzarella.",
+                                                  "A thin pizza with tomato and basil.");
+
+        assertEquals("A pizza with tomato and <s>mozzarella.</s>", diff[0]);
+        assertEquals("A <u>thin</u> pizza with tomato and <u>basil.</u>", diff[1]);
+    }
+
+    @Test
+    void wordDiffKeepsTheSpacesAndEscapes() {
+        String[] diff = ChangeDetailHtml.wordDiff("a  <b>", "a  & c");
+
+        assertEquals("a  <s>&lt;b&gt;</s>", diff[0]);
+        assertEquals("a  <u>&amp;</u> <u>c</u>", diff[1]);
+    }
+
+    @Test
+    void wordDiffOfAnEmptyText() {
+        assertEquals(List.of("", "<u>new</u>"), List.of(ChangeDetailHtml.wordDiff("", "new")));
+        assertEquals(List.of("<s>old</s>", ""), List.of(ChangeDetailHtml.wordDiff("old", "")));
+    }
+
+    @Test
+    void aChangedDefinitionMarksTheChangedWordsOnly() {
+        String body = html.beforeAfter(describe("change definition of pizza:Margherita to "
+                                                + "'A pizza with tomato and basil.'"));
+
+        assertTrue(body.contains("− 'A pizza with tomato and <s>mozzarella.</s>'"), body);
+        assertTrue(body.contains("+ 'A pizza with tomato and <u>basil.</u>'"), body);
+    }
+
+    @Test
+    void aRenameMarksTheChangedWordsWithTheRestKept() {
+        String body = html.beforeAfter(describe("rename pizza:Margherita from 'margherita' to 'queen margherita'"));
+
+        assertTrue(body.contains("+ '<u>queen</u> margherita'"), body);
+        assertTrue(body.contains("− 'margherita'"), body);
+    }
+
+    @Test
+    void aNewTextWithNothingRemovedIsMarkedWhole() {
+        // Not a replacement: nothing is removed, so no word diff.
+        String body = html.beforeAfter(describe("create exact synonym 'regina' for pizza:Margherita"));
+
+        assertFalse(body.contains("<u>"), body);
     }
 
     @Test

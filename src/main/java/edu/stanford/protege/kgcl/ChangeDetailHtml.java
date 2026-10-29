@@ -7,14 +7,18 @@ import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLLiteral;
 import org.semanticweb.owlapi.model.OWLObject;
 
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 
 /**
  * The detail of a review item as HTML for a Swing text pane: a header (status, line, the KGCL as
  * written, the reason and warnings), and the before and after of each section side by side.
  * Removed facts are struck through and marked "−", added ones marked "+", so a change does not
- * rest on color alone. Entities are links whose target is their IRI.
+ * rest on color alone. When a section swaps one text for another, only the words that differ are
+ * marked: struck through before, underlined after. Entities are links whose target is their IRI.
  *
  * It only formats a {@link ChangeDescription}; it never reads the ontology.
  */
@@ -77,15 +81,79 @@ final class ChangeDetailHtml {
         for (Section section : description.getSections()) {
             List<Fact> was = section.select(before);
             List<Fact> now = section.select(after);
+            Map<Fact, String> texts = replacedTexts(was, now);
             html.append("<tr><td valign='top'><b>").append(escape(section.getTitle())).append("</b></td>");
-            html.append("<td valign='top'>").append(facts(was, now, false)).append("</td>");
-            html.append("<td valign='top'>").append(facts(now, was, true)).append("</td></tr>");
+            html.append("<td valign='top'>").append(facts(was, now, false, texts)).append("</td>");
+            html.append("<td valign='top'>").append(facts(now, was, true, texts)).append("</td></tr>");
         }
         return html.append("</table></body></html>").toString();
     }
 
+    /**
+     * When a section loses one text and gains another (a rename, a changed definition), each
+     * one's text with the words the other lacks marked; otherwise nothing.
+     */
+    private static Map<Fact, String> replacedTexts(List<Fact> was, List<Fact> now) {
+        List<Fact> removed = new ArrayList<>(was);
+        removed.removeAll(now);
+        List<Fact> added = new ArrayList<>(now);
+        added.removeAll(was);
+        Map<Fact, String> texts = new HashMap<>();
+        if (removed.size() == 1 && added.size() == 1 && removed.get(0).getValue() instanceof OWLLiteral
+            && added.get(0).getValue() instanceof OWLLiteral) {
+            String[] diff = wordDiff(((OWLLiteral) removed.get(0).getValue()).getLiteral(),
+                                     ((OWLLiteral) added.get(0).getValue()).getLiteral());
+            texts.put(removed.get(0), diff[0]);
+            texts.put(added.get(0), diff[1]);
+        }
+        return texts;
+    }
+
+    /**
+     * Two texts as HTML, the words of the first that are not in the second struck through, and
+     * the words of the second that are not in the first underlined: the longest common sequence of
+     * words is kept unmarked.
+     */
+    static String[] wordDiff(String before, String after) {
+        String[] a = words(before);
+        String[] b = words(after);
+        // common[i][j]: the length of the longest common sequence of a[i..] and b[j..].
+        int[][] common = new int[a.length + 1][b.length + 1];
+        for (int i = a.length - 1; i >= 0; i--) {
+            for (int j = b.length - 1; j >= 0; j--) {
+                common[i][j] = a[i].equals(b[j]) ? common[i + 1][j + 1] + 1
+                        : Math.max(common[i + 1][j], common[i][j + 1]);
+            }
+        }
+        StringBuilder was = new StringBuilder();
+        StringBuilder now = new StringBuilder();
+        int i = 0;
+        int j = 0;
+        while (i < a.length || j < b.length) {
+            if (i < a.length && j < b.length && a[i].equals(b[j])) {
+                was.append(escape(a[i++]));
+                now.append(escape(b[j++]));
+            } else if (j == b.length || (i < a.length && common[i + 1][j] >= common[i][j + 1])) {
+                was.append(mark(a[i++], "s"));
+            } else {
+                now.append(mark(b[j++], "u"));
+            }
+        }
+        return new String[]{was.toString(), now.toString()};
+    }
+
+    // Words and the spaces between them, so that the texts come back as they were.
+    private static String[] words(String text) {
+        return text.isEmpty() ? new String[0] : text.split("(?<=\\s)(?=\\S)|(?<=\\S)(?=\\s)");
+    }
+
+    // Spaces are never marked, so a mark covers words only.
+    private static String mark(String token, String tag) {
+        return token.isBlank() ? escape(token) : "<" + tag + ">" + escape(token) + "</" + tag + ">";
+    }
+
     /** The facts of one side, those missing from the other side marked as added or removed. */
-    private String facts(List<Fact> side, List<Fact> other, boolean after) {
+    private String facts(List<Fact> side, List<Fact> other, boolean after, Map<Fact, String> texts) {
         if (side.isEmpty()) {
             return "<i>none</i>";
         }
@@ -97,7 +165,11 @@ final class ChangeDetailHtml {
             if (other.contains(fact)) {
                 html.append(value(fact));
             } else if (after) {
-                html.append("<font color='").append(ADDED_COLOR).append("'>+ ").append(value(fact)).append("</font>");
+                html.append("<font color='").append(ADDED_COLOR).append("'>+ ")
+                    .append(texts.containsKey(fact) ? literal(fact, texts.get(fact)) : value(fact)).append("</font>");
+            } else if (texts.containsKey(fact)) {
+                html.append("<font color='").append(REMOVED_COLOR).append("'>− ")
+                    .append(literal(fact, texts.get(fact))).append("</font>");
             } else {
                 html.append("<font color='").append(REMOVED_COLOR).append("'>− <s>").append(value(fact))
                     .append("</s></font>");
@@ -110,10 +182,7 @@ final class ChangeDetailHtml {
     String value(Fact fact) {
         OWLObject value = fact.getValue();
         if (value instanceof OWLLiteral) {
-            OWLLiteral literal = (OWLLiteral) value;
-            String scope = ChangeDescriber.SYNONYM_SCOPES.get(fact.getProperty());
-            return "'" + escape(literal.getLiteral()) + "'" + (literal.hasLang() ? "@" + escape(literal.getLang()) : "")
-                   + (scope == null ? "" : " (" + scope + ")");
+            return literal(fact, escape(((OWLLiteral) value).getLiteral()));
         }
         if (value instanceof IRI) {
             return link((IRI) value);
@@ -122,6 +191,14 @@ final class ChangeDetailHtml {
             return link(((OWLEntity) value).getIRI());
         }
         return escape(objects.apply(value));
+    }
+
+    /** A text fact, given its text as HTML: quoted, with its language and synonym scope. */
+    private static String literal(Fact fact, String textHtml) {
+        OWLLiteral literal = (OWLLiteral) fact.getValue();
+        String scope = ChangeDescriber.SYNONYM_SCOPES.get(fact.getProperty());
+        return "'" + textHtml + "'" + (literal.hasLang() ? "@" + escape(literal.getLang()) : "")
+               + (scope == null ? "" : " (" + scope + ")");
     }
 
     String link(IRI iri) {
