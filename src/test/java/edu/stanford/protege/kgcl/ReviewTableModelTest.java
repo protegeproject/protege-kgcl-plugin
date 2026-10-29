@@ -9,6 +9,10 @@ import java.util.ArrayList;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ReviewTableModelTest {
 
@@ -193,6 +197,108 @@ class ReviewTableModelTest {
 
         model.setSession(open(MIXED), IRI::getShortForm);
         assertEquals(List.of(4, 2, 1), lines());
+    }
+
+    @Test
+    void groupingByStatusPutsAHeaderWithItsCountBeforeEachGroup() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+        assertEquals(List.of("will apply (2)", 1, 2, "syntax error (1)", 3, "rejected (1)", 4,
+                             "nothing to do (1)", 5), rows());
+        assertNull(model.getItem(0));
+        assertNull(model.getValueAt(0, ReviewTableModel.LINE));
+        assertEquals(1, model.getItem(1).getLine());
+    }
+
+    @Test
+    void groupsComeInTheOrderOfTheirFirstItemInTheSort() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+
+        model.sortBy(ReviewTableModel.STATUS, false);
+        assertEquals(List.of("syntax error (1)", 3, "rejected (1)", 4, "nothing to do (1)", 5,
+                             "will apply (2)", 1, 2), rows());
+        model.sortBy(ReviewTableModel.LINE, false);
+        assertEquals(List.of("nothing to do (1)", 5, "rejected (1)", 4, "syntax error (1)", 3,
+                             "will apply (2)", 2, 1), rows());
+    }
+
+    @Test
+    void groupingByTypeOrEntityNamesTheGroupsWithoutAType() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+
+        model.groupBy(ReviewTableModel.Grouping.TYPE);
+        assertEquals(List.of("node rename (1)", 1, "node deletion (2)", 2, 5, "(syntax error) (1)", 3,
+                             "edge creation (1)", 4), rows());
+        model.groupBy(ReviewTableModel.Grouping.ENTITY);
+        assertEquals(List.of("Margherita (1)", 1, "American (2)", 2, 4, "(no entity) (1)", 3,
+                             "Unknown (1)", 5), rows());
+    }
+
+    @Test
+    void entitiesWithTheSameNameAreSeparateGroups() {
+        model.setSession(open(MIXED), iri -> "Same");
+
+        model.groupBy(ReviewTableModel.Grouping.ENTITY);
+        assertEquals(List.of("Same (1)", 1, "Same (2)", 2, 4, "(no entity) (1)", 3, "Same (1)", 5), rows());
+    }
+
+    @Test
+    void aCollapsedGroupKeepsItsHeaderAndCount() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+
+        model.toggleCollapsed(0);
+        assertTrue(model.isCollapsed(0));
+        assertEquals(List.of("will apply (2)", "syntax error (1)", 3, "rejected (1)", 4, "nothing to do (1)", 5),
+                     rows());
+        model.toggleCollapsed(0);
+        assertFalse(model.isCollapsed(0));
+        assertEquals(9, model.getRowCount());
+    }
+
+    @Test
+    void aGroupStaysCollapsedInANewSessionButNotInAnotherGrouping() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+        model.toggleCollapsed(0);
+
+        model.setSession(open(MIXED), IRI::getShortForm);
+        assertTrue(model.isCollapsed(0));
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+        assertFalse(model.isCollapsed(0));
+    }
+
+    @Test
+    void groupSizesCountOnlyWhatPassesTheFilterAndSearch() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.ENTITY);
+
+        model.search("delete");
+        assertEquals(List.of("American (1)", 2, "Unknown (1)", 5), rows());
+        model.showStatuses(List.of(ReviewItem.Status.WILL_APPLY));
+        assertEquals(List.of("American (1)", 2), rows());
+        model.groupBy(ReviewTableModel.Grouping.NONE);
+        assertEquals(List.of(2), rows());
+    }
+
+    @Test
+    void onlyAHeaderRowHasAGroup() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.groupBy(ReviewTableModel.Grouping.STATUS);
+
+        assertThrows(IllegalArgumentException.class, () -> model.getGroupLabel(1));
+    }
+
+    /** Each row as its line, or a header as "label (size)". */
+    private List<Object> rows() {
+        List<Object> rows = new ArrayList<>();
+        for (int row = 0; row < model.getRowCount(); row++) {
+            rows.add(model.isGroupHeader(row) ? model.getGroupLabel(row) + " (" + model.getGroupSize(row) + ")"
+                                              : model.getValueAt(row, ReviewTableModel.LINE));
+        }
+        return rows;
     }
 
     private List<Integer> lines() {

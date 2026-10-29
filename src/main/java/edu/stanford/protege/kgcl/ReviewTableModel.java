@@ -4,10 +4,14 @@ import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLEntity;
 
 import javax.swing.table.AbstractTableModel;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.EnumSet;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -17,10 +21,19 @@ import java.util.stream.IntStream;
 
 /**
  * The change list of the review view: one row per item, in input order or sorted by a column,
- * optionally only the items with some statuses or matching a search. A row's entity name, summary
- * and search text are worked out the first time they are needed, so a long list opens at once.
+ * optionally only the items with some statuses or matching a search, and optionally in groups.
+ * A row's entity name, summary and search text are worked out the first time they are needed, so
+ * a long list opens at once.
+ *
+ * A group starts with a header row, which has no item and no cell values. Groups are rows of this
+ * model rather than a tree, so the table still paints only the rows in view.
  */
 final class ReviewTableModel extends AbstractTableModel {
+
+    /** What the rows are grouped by. */
+    enum Grouping {
+        NONE, TYPE, STATUS, ENTITY
+    }
 
     static final int LINE = 0;
     static final int STATUS = 1;
@@ -40,8 +53,12 @@ final class ReviewTableModel extends AbstractTableModel {
     private String[] summaries = new String[0];
     private String[] searchTexts = new String[0];
     private Function<IRI, String> names = IRI::toQuotedString;
-    // The item index shown in each row.
-    private int[] order = new int[0];
+    // The item index shown in each row; -1 - h for the header of groups.get(h).
+    private int[] rows = new int[0];
+    private final List<Group> groups = new ArrayList<>();
+    private Grouping grouping = Grouping.NONE;
+    // By key, so a group stays collapsed in a new session or another sort.
+    private final Set<String> collapsed = new HashSet<>();
     private int sortColumn = INPUT_ORDER;
     private boolean ascending = true;
     private Set<ReviewItem.Status> shown = EnumSet.allOf(ReviewItem.Status.class);
@@ -65,8 +82,57 @@ final class ReviewTableModel extends AbstractTableModel {
         return session;
     }
 
+    /** The item in a row, or null for a group header. */
     ReviewItem getItem(int row) {
-        return item(order[row]);
+        return rows[row] < 0 ? null : item(rows[row]);
+    }
+
+    /**
+     * Groups the rows, or stops grouping with {@link Grouping#NONE}. Groups come in the order of
+     * their first item in the current sort, and every group starts expanded.
+     */
+    void groupBy(Grouping grouping) {
+        this.grouping = grouping;
+        collapsed.clear();
+        arrange();
+    }
+
+    Grouping getGrouping() {
+        return grouping;
+    }
+
+    boolean isGroupHeader(int row) {
+        return rows[row] < 0;
+    }
+
+    /** A group header's label, for example "rejected" when grouped by status. */
+    String getGroupLabel(int row) {
+        return group(row).label;
+    }
+
+    /** How many items a group has that pass the filter and the search, shown or collapsed. */
+    int getGroupSize(int row) {
+        return group(row).size;
+    }
+
+    boolean isCollapsed(int row) {
+        return collapsed.contains(group(row).key);
+    }
+
+    /** Collapses an expanded group, or expands a collapsed one. */
+    void toggleCollapsed(int row) {
+        String key = group(row).key;
+        if (!collapsed.remove(key)) {
+            collapsed.add(key);
+        }
+        arrange();
+    }
+
+    private Group group(int row) {
+        if (rows[row] >= 0) {
+            throw new IllegalArgumentException("Row " + row + " is not a group header");
+        }
+        return groups.get(-1 - rows[row]);
     }
 
     /**
@@ -157,8 +223,47 @@ final class ReviewTableModel extends AbstractTableModel {
             // Arrays.sort is stable for objects, so equal values stay in input order.
             Arrays.sort(indexes, ascending ? byValue : byValue.reversed());
         }
-        order = Arrays.stream(indexes).mapToInt(Integer::intValue).toArray();
+        groups.clear();
+        if (grouping == Grouping.NONE) {
+            rows = Arrays.stream(indexes).mapToInt(Integer::intValue).toArray();
+        } else {
+            Map<String, List<Integer>> byKey = new LinkedHashMap<>();
+            for (Integer index : indexes) {
+                byKey.computeIfAbsent(groupKey(index), key -> new ArrayList<>()).add(index);
+            }
+            List<Integer> grouped = new ArrayList<>();
+            byKey.forEach((key, members) -> {
+                grouped.add(-1 - groups.size());
+                groups.add(new Group(key, groupLabel(members.get(0)), members.size()));
+                if (!collapsed.contains(key)) {
+                    grouped.addAll(members);
+                }
+            });
+            rows = grouped.stream().mapToInt(Integer::intValue).toArray();
+        }
         fireTableDataChanged();
+    }
+
+    // Entities by IRI, since two of them can have the same name; the rest by label.
+    private String groupKey(int index) {
+        if (grouping == Grouping.ENTITY) {
+            IRI subject = item(index).getSubject();
+            return subject == null ? "" : subject.toString();
+        }
+        return groupLabel(index);
+    }
+
+    private String groupLabel(int index) {
+        switch (grouping) {
+            case TYPE:
+                String type = typeName(item(index));
+                return type.isEmpty() ? "(syntax error)" : type;
+            case STATUS:
+                return item(index).getStatus().toString();
+            default:
+                String entity = (String) value(index, ENTITY);
+                return entity.isEmpty() ? "(no entity)" : entity;
+        }
     }
 
     private Comparator<Integer> comparator(int column) {
@@ -178,7 +283,7 @@ final class ReviewTableModel extends AbstractTableModel {
 
     @Override
     public int getRowCount() {
-        return order.length;
+        return rows.length;
     }
 
     @Override
@@ -198,7 +303,7 @@ final class ReviewTableModel extends AbstractTableModel {
 
     @Override
     public Object getValueAt(int row, int column) {
-        return value(order[row], column);
+        return rows[row] < 0 ? null : value(rows[row], column);
     }
 
     private Object value(int index, int column) {
@@ -230,5 +335,17 @@ final class ReviewTableModel extends AbstractTableModel {
         }
         return TYPE_NAMES.computeIfAbsent(item.getChangeType(), type -> type.getSimpleName()
                 .replaceAll("(?<=[a-z])(?=[A-Z])", " ").toLowerCase());
+    }
+
+    private static final class Group {
+        final String key;
+        final String label;
+        final int size;
+
+        Group(String key, String label, int size) {
+            this.key = key;
+            this.label = label;
+            this.size = size;
+        }
     }
 }
