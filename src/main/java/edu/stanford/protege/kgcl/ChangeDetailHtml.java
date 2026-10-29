@@ -55,6 +55,16 @@ final class ChangeDetailHtml {
         if (item.getReason() != null) {
             html.append("<p>").append(escape(item.getReason())).append("</p>");
         }
+        // A new entity is not in the hierarchy yet: say what Follow in hierarchy shows instead.
+        IRI subject = item.getSubject();
+        IRI follow = item.getFollow();
+        if (subject != null && item.getStatus() == ReviewItem.Status.WILL_APPLY && !subject.equals(follow)) {
+            html.append("<p>\u2139 ").append(escape(names.apply(subject))).append(" is new in this list; ")
+                .append(follow == null ? "the hierarchy has nothing to show for it."
+                                       : "the hierarchy shows " + escape(names.apply(follow))
+                                         + ", the nearest existing parent.")
+                .append("</p>");
+        }
         for (String warning : description.getWarnings()) {
             html.append("<p>⚠ ").append(escape(warning)).append("</p>");
         }

@@ -49,6 +49,31 @@ class ChangeDetailHtmlTest {
     }
 
     @Test
+    void aNewEntitySaysWhatTheHierarchyShowsInstead() {
+        ReviewItem item = ReviewSession.open("create class pizza:Hawaiian 'hawaiian'\n"
+                                             + "create edge pizza:Hawaiian rdfs:subClassOf pizza:NamedPizza",
+                                             pizza.ontology,
+                                             new StructuralReasonerFactory().createReasoner(pizza.ontology))
+                                       .getItems().get(1);
+        String header = html.header(ChangeDescriber.describe(item, pizza.ontology, IRI::getShortForm));
+
+        assertTrue(header.contains("<p>\u2139 Hawaiian is new in this list; the hierarchy shows NamedPizza, "
+                                   + "the nearest existing parent.</p>"), header);
+    }
+
+    @Test
+    void aNewEntityWithoutAParentHasNothingToShow() {
+        String header = html.header(describe("create relation pizza:hasCrust 'has crust'"));
+
+        assertTrue(header.contains("hasCrust is new in this list; the hierarchy has nothing to show for it."), header);
+    }
+
+    @Test
+    void anExistingEntityGetsNoNote() {
+        assertFalse(html.header(describe("rename pizza:Margherita from 'margherita' to 'x'")).contains("\u2139"));
+    }
+
+    @Test
     void aRemovedFactIsStruckThroughAndAnAddedOneMarked() {
         String body = html.beforeAfter(describe("rename pizza:Margherita from 'margherita' to 'x'"));
 
