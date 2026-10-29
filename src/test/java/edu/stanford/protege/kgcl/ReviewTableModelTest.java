@@ -128,6 +128,73 @@ class ReviewTableModelTest {
         assertEquals(List.of(TableModelEvent.UPDATE), events);
     }
 
+    @Test
+    void theStatusFilterShowsOnlyThoseStatuses() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+
+        model.showStatuses(List.of(ReviewItem.Status.REJECTED, ReviewItem.Status.SYNTAX_ERROR));
+        assertEquals(List.of(3, 4), lines());
+        assertEquals(4, model.getItem(1).getLine());
+        model.showStatuses(List.of());
+        assertEquals(List.of(), lines());
+        model.showStatuses(List.of(ReviewItem.Status.values()));
+        assertEquals(List.of(1, 2, 3, 4, 5), lines());
+    }
+
+    @Test
+    void searchMatchesTheKgclTextIgnoringCase() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+
+        model.search("AMERICAN");
+        assertEquals(List.of(2, 4), lines());
+        model.search("renam");
+        assertEquals(List.of(1, 3), lines());
+        model.search("  ");
+        assertEquals(List.of(1, 2, 3, 4, 5), lines());
+    }
+
+    @Test
+    void everyWordOfTheSearchMustMatch() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+
+        model.search(" delete   american ");
+        assertEquals(List.of(2), lines());
+    }
+
+    @Test
+    void searchMatchesEntityNamesAndIris() {
+        model.setSession(open(MIXED), iri -> iri.getShortForm().equals("Margherita") ? "Queen" : "other");
+
+        model.search("queen");
+        assertEquals(List.of(1), lines());
+        model.search("#margherita");
+        assertEquals(List.of(1), lines());
+    }
+
+    @Test
+    void searchMatchesOboIdsWithUnderscoreOrColon() {
+        // The text has the full IRI only, so the colon form matches the ID worked out from it.
+        model.setSession(open("create class <http://purl.obolibrary.org/obo/GO_0008150> 'process'\n"
+                              + "delete pizza:Margherita"), IRI::getShortForm);
+
+        model.search("go:0008150");
+        assertEquals(List.of(1), lines());
+        model.search("GO_0008150");
+        assertEquals(List.of(1), lines());
+    }
+
+    @Test
+    void filterSearchAndSortWorkTogetherAndOutliveANewSession() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        model.showStatuses(List.of(ReviewItem.Status.WILL_APPLY, ReviewItem.Status.REJECTED));
+        model.search("pizza:");
+        model.sortBy(ReviewTableModel.LINE, false);
+        assertEquals(List.of(4, 2, 1), lines());
+
+        model.setSession(open(MIXED), IRI::getShortForm);
+        assertEquals(List.of(4, 2, 1), lines());
+    }
+
     private List<Integer> lines() {
         List<Integer> lines = new ArrayList<>();
         for (int row = 0; row < model.getRowCount(); row++) {
