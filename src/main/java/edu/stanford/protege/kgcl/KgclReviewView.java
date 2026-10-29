@@ -29,7 +29,7 @@ import javax.swing.SwingUtilities;
 import javax.swing.SwingWorker;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
-import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableColumn;
 import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
 import java.awt.CardLayout;
@@ -120,11 +120,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         table.setRowSorter(new ReviewRowSorter(model, this::rearrange));
         // "n of N" changes with the rows (filter, search, collapse) as well as with the selection.
         model.addTableModelListener(e -> showPosition());
-        // Narrow line and status columns; type, entity and summary share the rest of the width.
-        int digits = table.getFontMetrics(table.getFont()).stringWidth("888,888") + 12;
-        fixColumn(ReviewTableModel.LINE, digits);
-        fixColumn(ReviewTableModel.STATUS, table.getFontMetrics(table.getFont()).stringWidth("nothing to do") + 34);
-        table.getColumnModel().getColumn(ReviewTableModel.STATUS).setCellRenderer(new ReviewRenderers.StatusRenderer());
+        configureColumns();
         table.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -154,14 +150,23 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         showPosition();
     }
 
-    private void fixColumn(int column, int width) {
-        table.getColumnModel().getColumn(column).setMinWidth(width);
-        table.getColumnModel().getColumn(column).setMaxWidth(width);
-        if (column != ReviewTableModel.STATUS) {
-            // Centred, so a line number does not run into the status next to it.
-            DefaultTableCellRenderer centred = new DefaultTableCellRenderer();
-            centred.setHorizontalAlignment(JLabel.CENTER);
-            table.getColumnModel().getColumn(column).setCellRenderer(centred);
+    /**
+     * Gives each column its renderer, and a fixed width when it has a width sample; the others
+     * share the rest. Needed again whenever a column is added, since the table then makes new ones.
+     */
+    private void configureColumns() {
+        List<ReviewColumn> columns = model.getColumns();
+        for (int i = 0; i < columns.size(); i++) {
+            ReviewColumn column = columns.get(i);
+            TableColumn tableColumn = table.getColumnModel().getColumn(i);
+            if (column.getWidthSample() != null) {
+                int width = table.getFontMetrics(table.getFont()).stringWidth(column.getWidthSample()) + 12;
+                tableColumn.setMinWidth(width);
+                tableColumn.setMaxWidth(width);
+            }
+            if (column.getRenderer() != null) {
+                tableColumn.setCellRenderer(column.getRenderer());
+            }
         }
     }
 

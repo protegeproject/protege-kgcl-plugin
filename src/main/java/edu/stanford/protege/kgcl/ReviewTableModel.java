@@ -3,7 +3,10 @@ package edu.stanford.protege.kgcl;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLEntity;
 
+import javax.swing.JLabel;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellRenderer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -27,6 +30,9 @@ import java.util.stream.IntStream;
  *
  * A group starts with a header row, which has no item and no cell values. Groups are rows of this
  * model rather than a tree, so the table still paints only the rows in view.
+ *
+ * The columns are {@link ReviewColumn}s: the model adds its own five first, through
+ * {@link #addColumn} like any other.
  */
 final class ReviewTableModel extends AbstractTableModel {
 
@@ -42,7 +48,6 @@ final class ReviewTableModel extends AbstractTableModel {
     static final int SUMMARY = 4;
     /** The sort column for input order, which is also the order the changes would be applied in. */
     static final int INPUT_ORDER = -1;
-    private static final String[] COLUMNS = {"Line", "Status", "Type", "Entity", "Summary"};
     // Worked out once per change class, not once per comparison while sorting.
     private static final Map<Class<?>, String> TYPE_NAMES = new ConcurrentHashMap<>();
     private static final String OBO = "http://purl.obolibrary.org/obo/";
@@ -63,6 +68,91 @@ final class ReviewTableModel extends AbstractTableModel {
     private boolean ascending = true;
     private Set<ReviewItem.Status> shown = EnumSet.allOf(ReviewItem.Status.class);
     private String[] words = new String[0];
+    private final List<ReviewColumn> columns = new ArrayList<>();
+
+    ReviewTableModel() {
+        addColumn(column("Line", Integer.class, ReviewItem::getLine, "888,888", centred(),
+                         Comparator.comparingInt(ReviewItem::getLine)));
+        // Statuses in the order of ReviewItem.Status, so descending puts the problems first.
+        addColumn(column("Status", String.class, item -> item.getStatus().toString(), "\u2713 nothing to do  ",
+                         new ReviewRenderers.StatusRenderer(), Comparator.comparing(ReviewItem::getStatus)));
+        addColumn(column("Type", String.class, ReviewTableModel::typeName, null, null, null));
+        addColumn(column("Entity", String.class, this::entityName, null, null, null));
+        addColumn(column("Summary", String.class, this::summary, null, null, null));
+    }
+
+    /** Adds a column after the others. */
+    void addColumn(ReviewColumn column) {
+        columns.add(column);
+        fireTableStructureChanged();
+    }
+
+    List<ReviewColumn> getColumns() {
+        return List.copyOf(columns);
+    }
+
+    private static ReviewColumn column(String name, Class<?> type, Function<ReviewItem, Object> value, String sample,
+                                       TableCellRenderer renderer, Comparator<ReviewItem> order) {
+        return new ReviewColumn() {
+            @Override
+            public String getName() {
+                return name;
+            }
+
+            @Override
+            public Class<?> getType() {
+                return type;
+            }
+
+            @Override
+            public Object getValue(ReviewItem item) {
+                return value.apply(item);
+            }
+
+            @Override
+            public String getWidthSample() {
+                return sample;
+            }
+
+            @Override
+            public TableCellRenderer getRenderer() {
+                return renderer;
+            }
+
+            @Override
+            public Comparator<ReviewItem> getComparator() {
+                return order == null ? ReviewColumn.super.getComparator() : order;
+            }
+        };
+    }
+
+    // Centred, so a line number does not run into the status next to it.
+    private static TableCellRenderer centred() {
+        DefaultTableCellRenderer centred = new DefaultTableCellRenderer();
+        centred.setHorizontalAlignment(JLabel.CENTER);
+        return centred;
+    }
+
+    // An item's index in its session, for the caches below.
+    private static int indexOf(ReviewItem item) {
+        return item.getPosition() - 1;
+    }
+
+    private String entityName(ReviewItem item) {
+        int index = indexOf(item);
+        if (entityNames[index] == null) {
+            entityNames[index] = item.getSubject() == null ? "" : names.apply(item.getSubject());
+        }
+        return entityNames[index];
+    }
+
+    private String summary(ReviewItem item) {
+        int index = indexOf(item);
+        if (summaries[index] == null) {
+            summaries[index] = ChangeDescriber.summarize(item, session.getOntology(), names);
+        }
+        return summaries[index];
+    }
 
     /**
      * Shows a session's items, or none for null, sorted and filtered as before. Names entities
@@ -188,9 +278,8 @@ final class ReviewTableModel extends AbstractTableModel {
     }
 
     /**
-     * Sorts the rows by a column, or back to input order with {@link #INPUT_ORDER}. Rows with the
-     * same value keep their input order, whichever the direction. Statuses sort in the order of
-     * {@link ReviewItem.Status}, so descending puts the problems first; text ignores case.
+     * Sorts the rows by a column's {@link ReviewColumn#getComparator}, or back to input order with
+     * {@link #INPUT_ORDER}. Rows with the same value keep their input order, whichever the direction.
      */
     void sortBy(int column, boolean ascending) {
         this.sortColumn = column;
@@ -319,14 +408,8 @@ final class ReviewTableModel extends AbstractTableModel {
     }
 
     private Comparator<Integer> comparator(int column) {
-        switch (column) {
-            case LINE:
-                return Comparator.comparingInt(i -> item(i).getLine());
-            case STATUS:
-                return Comparator.comparing(i -> item(i).getStatus());
-            default:
-                return Comparator.comparing(i -> (String) value(i, column), String.CASE_INSENSITIVE_ORDER);
-        }
+        Comparator<ReviewItem> order = columns.get(column).getComparator();
+        return (a, b) -> order.compare(item(a), item(b));
     }
 
     private ReviewItem item(int index) {
@@ -340,17 +423,17 @@ final class ReviewTableModel extends AbstractTableModel {
 
     @Override
     public int getColumnCount() {
-        return COLUMNS.length;
+        return columns.size();
     }
 
     @Override
     public String getColumnName(int column) {
-        return COLUMNS[column];
+        return columns.get(column).getName();
     }
 
     @Override
     public Class<?> getColumnClass(int column) {
-        return column == LINE ? Integer.class : String.class;
+        return columns.get(column).getType();
     }
 
     @Override
@@ -359,25 +442,7 @@ final class ReviewTableModel extends AbstractTableModel {
     }
 
     private Object value(int index, int column) {
-        ReviewItem item = item(index);
-        switch (column) {
-            case LINE:
-                return item.getLine();
-            case STATUS:
-                return item.getStatus().toString();
-            case TYPE:
-                return typeName(item);
-            case ENTITY:
-                if (entityNames[index] == null) {
-                    entityNames[index] = item.getSubject() == null ? "" : names.apply(item.getSubject());
-                }
-                return entityNames[index];
-            default:
-                if (summaries[index] == null) {
-                    summaries[index] = ChangeDescriber.summarize(item, session.getOntology(), names);
-                }
-                return summaries[index];
-        }
+        return columns.get(column).getValue(item(index));
     }
 
     /** The change type in words, for example "node rename" for NodeRename; empty for a syntax error. */

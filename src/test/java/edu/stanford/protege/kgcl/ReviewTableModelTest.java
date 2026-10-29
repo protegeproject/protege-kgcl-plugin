@@ -7,6 +7,8 @@ import org.semanticweb.owlapi.reasoner.structural.StructuralReasonerFactory;
 import javax.swing.event.TableModelEvent;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.stream.Collectors;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -355,6 +357,56 @@ class ReviewTableModelTest {
 
         assertEquals(-1, model.stepFrom(-1, 1));
         assertEquals(0, model.getItemCount());
+    }
+
+    @Test
+    void theViewsOwnColumnsAreReviewColumns() {
+        assertEquals(List.of("Line", "Status", "Type", "Entity", "Summary"),
+                     model.getColumns().stream().map(ReviewColumn::getName).collect(Collectors.toList()));
+        assertEquals("888,888", model.getColumns().get(ReviewTableModel.LINE).getWidthSample());
+        assertNull(model.getColumns().get(ReviewTableModel.SUMMARY).getWidthSample());
+    }
+
+    @Test
+    void anAddedColumnShowsItsValuesAndSorts() {
+        model.setSession(open(MIXED), IRI::getShortForm);
+        List<Integer> events = new ArrayList<>();
+        model.addTableModelListener(e -> events.add(e.getFirstRow()));
+        // Flags the even lines, as T7.1's flag column might.
+        model.addColumn(new ReviewColumn() {
+            @Override
+            public String getName() {
+                return "Flag";
+            }
+
+            @Override
+            public Class<?> getType() {
+                return Boolean.class;
+            }
+
+            @Override
+            public Object getValue(ReviewItem item) {
+                return item.getLine() % 2 == 0;
+            }
+        });
+
+        assertEquals(List.of(TableModelEvent.HEADER_ROW), events);
+        assertEquals(6, model.getColumnCount());
+        assertEquals("Flag", model.getColumnName(5));
+        assertEquals(Boolean.class, model.getColumnClass(5));
+        assertEquals(List.of(false, true, false, true, false),
+                     IntStream.range(0, 5).mapToObj(r -> model.getValueAt(r, 5)).collect(Collectors.toList()));
+        model.sortBy(5, true);
+        assertEquals(List.of(1, 3, 5, 2, 4), lines());
+    }
+
+    @Test
+    void valuesCompareAsTextIgnoringCaseOrNaturallyWithNoValueFirst() {
+        assertTrue(ReviewColumn.compareValues("apple", "Banana") < 0);
+        assertTrue(ReviewColumn.compareValues(2, 10) < 0);
+        assertTrue(ReviewColumn.compareValues(null, "a") < 0);
+        assertEquals(0, ReviewColumn.compareValues(null, null));
+        assertTrue(ReviewColumn.compareValues(true, false) > 0);
     }
 
     /** Each row as its line, or a header as "label (size)". */
