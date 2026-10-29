@@ -50,7 +50,8 @@ final class ChangeDetailHtml {
         html.append("<p><b>").append(escape(glyph(item.getStatus()))).append(' ')
             .append(escape(item.getStatus().toString())).append("</b> &middot; line ").append(item.getLine())
             .append("</p>");
-        html.append("<p><code>").append(escape(item.getText())).append("</code></p>");
+        // Not <code>, which Swing draws smaller than the text around it.
+        html.append("<p><font face='Monospaced'>").append(escape(item.getText())).append("</font></p>");
         if (item.getReason() != null) {
             html.append("<p>").append(escape(item.getReason())).append("</p>");
         }
@@ -76,7 +77,9 @@ final class ChangeDetailHtml {
         EntityFacts before = description.getBefore();
         EntityFacts after = description.getAfter();
         html.append("<table width='100%' cellspacing='0' cellpadding='3'>");
-        html.append("<tr><th></th><th align='left' width='45%'>Before</th><th align='left' width='45%'>After</th></tr>");
+        // Fixed column widths, so Before and After start at the same place for every item.
+        html.append("<tr><th width='20%'></th><th align='left' width='40%'>Before</th>"
+                    + "<th align='left' width='40%'>After</th></tr>");
         if (!before.exists() || !after.exists()) {
             html.append("<tr><td></td><td valign='top'>").append(before.exists() ? "" : "<i>does not exist</i>")
                 .append("</td><td valign='top'>").append(after.exists() ? "" : "<i>does not exist</i>")

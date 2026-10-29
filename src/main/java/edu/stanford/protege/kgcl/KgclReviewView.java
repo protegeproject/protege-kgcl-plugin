@@ -21,7 +21,6 @@ import javax.swing.JProgressBar;
 import javax.swing.JScrollPane;
 import javax.swing.JSplitPane;
 import javax.swing.JTable;
-import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
@@ -76,7 +75,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
             return model.isGroupHeader(row) ? groupHeader : super.getCellRenderer(row, column);
         }
     };
-    private final JTextArea detail = new JTextArea();
+    private ChangeDetailPanel detail;
     private final JLabel source = new JLabel("No change list");
     private final JLabel message = new JLabel(" ");
     // Each status's count, and whether its lines are shown.
@@ -130,16 +129,13 @@ public class KgclReviewView extends AbstractOWLViewComponent {
                 showDetail();
             }
         });
-        // The detail view of #67 replaces this text.
-        detail.setEditable(false);
-        detail.setLineWrap(true);
-        detail.setWrapStyleWord(true);
-        detail.setBorder(BorderFactory.createEmptyBorder(6, 6, 6, 6));
+        detail = new ChangeDetailPanel(new ChangeDetailHtml(this::name, getOWLModelManager()::getRendering),
+                                       table.getFont(), this::select);
 
         // The scroll bar is always there, so the columns do not shift when a long list arrives.
         JScrollPane list = new JScrollPane(table, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS,
                                            JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
-        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, list, new JScrollPane(detail));
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, list, detail);
         split.setResizeWeight(0.6);
         add(split, BorderLayout.CENTER);
         showCounts(null);
@@ -368,7 +364,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         shownSource = sourceName;
         session.addOutOfDateListener(onOutOfDate);
         showCounts(session);
-        detail.setText("");
+        detail.clear();
         int errors = session.getCount(ReviewItem.Status.SYNTAX_ERROR);
         setMessage(numbers.format(session.getItems().size()) + " lines checked. "
                    + (errors > 0 ? "Fix the syntax errors to apply." : "Nothing is applied yet."));
@@ -427,24 +423,22 @@ public class KgclReviewView extends AbstractOWLViewComponent {
 
     private void showDetail() {
         int row = table.getSelectedRow();
-        if (row < 0) {
-            detail.setText("");
-            return;
-        }
-        ReviewItem item = model.getItem(table.convertRowIndexToModel(row));
+        ReviewItem item = row < 0 ? null : model.getItem(table.convertRowIndexToModel(row));
         if (item == null) {
-            // A group header.
-            detail.setText("");
+            // Nothing selected, or a group header.
+            detail.clear();
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        sb.append("Line ").append(item.getLine()).append(": ").append(item.getStatus()).append("\n\n");
-        sb.append(item.getText()).append('\n');
-        if (item.getReason() != null) {
-            sb.append('\n').append(item.getReason()).append('\n');
+        detail.show(ChangeDescriber.describe(item, model.getSession().getOntology(), this::name));
+    }
+
+    /** Selects an entity in Protégé, as a click on it in any other view does. */
+    private void select(IRI iri) {
+        for (OWLEntity entity : getOWLModelManager().getOWLEntityFinder().getEntities(iri)) {
+            getOWLWorkspace().getOWLSelectionModel().setSelectedEntity(entity);
+            return;
         }
-        detail.setText(sb.toString());
-        detail.setCaretPosition(0);
+        setMessage(name(iri) + " is not in the ontology yet.");
     }
 
     private void showCounts(ReviewSession session) {

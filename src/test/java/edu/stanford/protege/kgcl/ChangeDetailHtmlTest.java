@@ -27,7 +27,7 @@ class ChangeDetailHtmlTest {
         String header = html.header(describe("rename pizza:Margherita from 'margherita' to 'x'"));
 
         assertTrue(header.contains("<b>✓ will apply</b> &middot; line 1"), header);
-        assertTrue(header.contains("<code>rename pizza:Margherita from &#39;margherita&#39; to &#39;x&#39;</code>"),
+        assertTrue(header.contains("<font face='Monospaced'>rename pizza:Margherita from &#39;margherita&#39; to &#39;x&#39;</font>"),
                    header);
     }
 
