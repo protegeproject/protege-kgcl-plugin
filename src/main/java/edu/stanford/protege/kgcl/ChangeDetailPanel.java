@@ -6,6 +6,7 @@ import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
 import javax.swing.ButtonGroup;
+import javax.swing.JComponent;
 import javax.swing.JEditorPane;
 import javax.swing.JPanel;
 import javax.swing.JScrollPane;
@@ -15,6 +16,8 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.Font;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Consumer;
 
 /**
@@ -24,6 +27,7 @@ import java.util.function.Consumer;
  * Nothing changes size with the item on show: the header has a fixed height of {@link #HEADER_LINES}
  * lines, the toggle row a fixed height, and both bodies share the rest. Every part scrolls inside
  * itself, with its scroll bar always there, so a longer text never moves anything around it.
+ * Sections added by other code ({@link ReviewDetailSection}) go below, each at a fixed height.
  */
 final class ChangeDetailPanel extends JPanel {
 
@@ -39,6 +43,9 @@ final class ChangeDetailPanel extends JPanel {
     private final JPanel body = new JPanel(bodyCards);
     private final JToggleButton showBeforeAfter = new JToggleButton("Before / after", true);
     private final JToggleButton showAxioms = new JToggleButton("Axioms");
+    private final JPanel sections = new JPanel();
+    private final List<ReviewDetailSection> added = new ArrayList<>();
+    private ReviewItem shown;
 
     /** @param select What to do when the user clicks an entity: in Protégé, select it. */
     ChangeDetailPanel(ChangeDetailHtml html, Font font, Consumer<IRI> select) {
@@ -79,6 +86,8 @@ final class ChangeDetailPanel extends JPanel {
         top.add(toggles, BorderLayout.SOUTH);
         add(top, BorderLayout.NORTH);
         add(body, BorderLayout.CENTER);
+        sections.setLayout(new BoxLayout(sections, BoxLayout.Y_AXIS));
+        add(sections, BorderLayout.SOUTH);
         clear();
     }
 
@@ -101,11 +110,29 @@ final class ChangeDetailPanel extends JPanel {
         return new JScrollPane(pane, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS, JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
     }
 
+    /**
+     * Adds a section below the others, at the height its component prefers now, and shows it the
+     * item on show.
+     */
+    void addSection(ReviewDetailSection section) {
+        JComponent component = section.getComponent();
+        int height = component.getPreferredSize().height;
+        component.setMinimumSize(new Dimension(0, height));
+        component.setPreferredSize(new Dimension(component.getPreferredSize().width, height));
+        component.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        component.setAlignmentX(LEFT_ALIGNMENT);
+        added.add(section);
+        sections.add(component);
+        section.show(shown);
+        revalidate();
+    }
+
     /** Shows one item; the Before / after or Axioms choice stays as it was. */
     void show(ChangeDescription description) {
         set(header, html.header(description));
         set(beforeAfter, html.beforeAfter(description));
         set(axioms, html.axioms(description));
+        showInSections(description.getItem());
     }
 
     /** Shows that nothing is selected. */
@@ -113,6 +140,14 @@ final class ChangeDetailPanel extends JPanel {
         set(header, "<html><body><p>Select a line to see what it would do.</p></body></html>");
         set(beforeAfter, "<html><body></body></html>");
         set(axioms, "<html><body></body></html>");
+        showInSections(null);
+    }
+
+    private void showInSections(ReviewItem item) {
+        shown = item;
+        for (ReviewDetailSection section : added) {
+            section.show(item);
+        }
     }
 
     private static void set(JEditorPane pane, String text) {

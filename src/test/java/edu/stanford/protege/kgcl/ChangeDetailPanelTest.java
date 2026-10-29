@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.reasoner.structural.StructuralReasonerFactory;
 
+import javax.swing.JComponent;
+import javax.swing.JLabel;
 import javax.swing.JViewport;
 import java.awt.Component;
 import java.awt.Container;
@@ -45,6 +47,33 @@ class ChangeDetailPanelTest {
             assertEquals(empty, layout(), kgcl);
         }
         panel.clear();
+        assertEquals(empty, layout());
+    }
+
+    @Test
+    void anAddedSectionIsShownEachItemAndKeepsItsHeight() {
+        List<String> seen = new ArrayList<>();
+        JLabel label = new JLabel("Flag: no");
+        panel.addSection(new ReviewDetailSection() {
+            @Override
+            public JComponent getComponent() {
+                return label;
+            }
+
+            @Override
+            public void show(ReviewItem item) {
+                seen.add(item == null ? "none" : "line " + item.getLine());
+                // A taller text later must not make the section taller.
+                label.setText(item == null ? "Flag: no" : "<html>Flag: yes<br>a note<br>over three lines</html>");
+            }
+        });
+        panel.setSize(420, 600);
+        List<String> empty = layout();
+
+        panel.show(describe("rename pizza:Margherita from 'margherita' to 'x'"));
+        assertEquals(empty, layout());
+        panel.clear();
+        assertEquals(List.of("none", "line 1", "none"), seen);
         assertEquals(empty, layout());
     }
 
