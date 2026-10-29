@@ -1,0 +1,101 @@
+package edu.stanford.protege.kgcl;
+
+import org.junit.jupiter.api.Test;
+import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.reasoner.structural.StructuralReasonerFactory;
+
+import java.util.List;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ChangeDetailHtmlTest {
+
+    private final Pizza pizza = new Pizza();
+    private final ChangeDetailHtml html = new ChangeDetailHtml(IRI::getShortForm, Object::toString);
+
+    private ChangeDescription describe(String kgcl) {
+        ReviewItem item = ReviewSession.open(kgcl, pizza.ontology,
+                                             new StructuralReasonerFactory().createReasoner(pizza.ontology))
+                                       .getItems().get(0);
+        return ChangeDescriber.describe(item, pizza.ontology, IRI::getShortForm);
+    }
+
+    @Test
+    void theHeaderHasTheStatusTheLineAndTheKgclAsWritten() {
+        String header = html.header(describe("rename pizza:Margherita from 'margherita' to 'x'"));
+
+        assertTrue(header.contains("<b>✓ will apply</b> &middot; line 1"), header);
+        assertTrue(header.contains("<code>rename pizza:Margherita from &#39;margherita&#39; to &#39;x&#39;</code>"),
+                   header);
+    }
+
+    @Test
+    void theHeaderGivesTheReasonOfARejection() {
+        ChangeDescription d = describe("rename pizza:Pizza from 'nope' to 'pie'");
+        String header = html.header(d);
+
+        assertTrue(header.contains("<b>✕ rejected</b>"), header);
+        assertTrue(header.contains("<p>" + ChangeDetailHtml.escape(d.getItem().getReason()) + "</p>"), header);
+    }
+
+    @Test
+    void theHeaderListsTheWarningsAndEscapesTheText() {
+        String header = html.header(describe("add definition 'A <b> & c' to pizza:Margherita"));
+
+        assertTrue(header.contains("&#39;A &lt;b&gt; &amp; c&#39;"), header);
+        assertTrue(header.contains("<p>⚠ Margherita already has a definition; KGCL adds a second one.</p>"), header);
+    }
+
+    @Test
+    void aRemovedFactIsStruckThroughAndAnAddedOneMarked() {
+        String body = html.beforeAfter(describe("rename pizza:Margherita from 'margherita' to 'x'"));
+
+        assertTrue(body.contains("<b>Label</b>"), body);
+        // The Italian label is on both sides, unmarked.
+        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#C62828'>− <s>'margherita'</s>"),
+                   body);
+        assertTrue(body.contains("<td valign='top'>'Margherita'@it<br><font color='#2E7D32'>+ 'x'</font>"), body);
+    }
+
+    @Test
+    void aSynonymShowsItsScope() {
+        String body = html.beforeAfter(describe("create exact synonym 'regina' for pizza:Margherita"));
+
+        assertTrue(body.contains("+ 'regina' (exact)"), body);
+    }
+
+    @Test
+    void aNewEntityDoesNotExistBefore() {
+        String body = html.beforeAfter(describe("create class pizza:Hawaiian 'hawaiian'"));
+
+        assertTrue(body.contains("<td valign='top'><i>does not exist</i></td><td valign='top'></td>"), body);
+        assertTrue(body.contains("<td valign='top'><i>none</i></td>"), body);
+    }
+
+    @Test
+    void anEntityIsALinkToItsIri() {
+        String body = html.beforeAfter(describe("create edge pizza:Margherita rdfs:subClassOf pizza:VegetarianPizza"));
+
+        assertTrue(body.contains("+ <a href='" + IRI.create(Pizza.NS + "VegetarianPizza") + "'>VegetarianPizza</a>"), body);
+    }
+
+    @Test
+    void aLineThatChangesNothingSaysSo() {
+        assertEquals("<html><body><p>Nothing would change.</p></body></html>",
+                     html.beforeAfter(describe("delete pizza:Calzone2")));
+    }
+
+    @Test
+    void aTypeWithoutADescriptionPointsToTheAxioms() {
+        ChangeDescription d = new ChangeDescription(describe("delete pizza:American").getItem(), "x",
+                                                    EntityFacts.before(IRI.create(Pizza.NS + "American"), pizza.ontology),
+                                                    EntityFacts.before(IRI.create(Pizza.NS + "American"), pizza.ontology),
+                                                    List.of(), List.of(), false);
+
+        String body = html.beforeAfter(d);
+        assertTrue(body.contains("No before and after for this change type"), body);
+        assertFalse(body.contains("<s>"), body);
+    }
+}
