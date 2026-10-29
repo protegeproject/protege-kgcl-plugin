@@ -30,14 +30,32 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * A change list opened for review: one {@link ReviewItem} per line, in the order of the text.
  * Opening it previews every line without applying anything. The review view, and later
  * accept/reject (T7.1) and the chat panel, only read it. It watches the ontology until
  * {@link #close()}, to say when the preview is out of date.
+ *
+ * Other code can attach its own data to an item ({@link #putData}), for example T7.1's flag and
+ * note; the items themselves do not change.
  */
 public final class ReviewSession {
+
+    /** A name for one kind of data attached to items, with the type of its values. */
+    public static final class DataKey<T> {
+        private final String name;
+
+        public DataKey(String name) {
+            this.name = name;
+        }
+
+        @Override
+        public String toString() {
+            return name;
+        }
+    }
 
     private final String kgcl;
     private final OWLOntology ontology;
@@ -47,6 +65,8 @@ public final class ReviewSession {
     private final Set<OWLOntology> watched;
     private final OWLOntologyChangeListener changeListener = this::ontologiesChanged;
     private final List<Runnable> outOfDateListeners = new CopyOnWriteArrayList<>();
+    private final Map<ReviewItem, Map<DataKey<?>, Object>> data = new HashMap<>();
+    private final List<Consumer<ReviewItem>> dataListeners = new CopyOnWriteArrayList<>();
     private volatile boolean outOfDate;
     private boolean closed;
 
@@ -334,5 +354,49 @@ public final class ReviewSession {
     /** How many items have a status. */
     public int getCount(ReviewItem.Status status) {
         return counts.get(status);
+    }
+
+    /**
+     * Attaches a value to an item of this session under a key, or removes it with null, then
+     * tells the data listeners. On the Swing thread, like the view. Data does not carry over to
+     * the session {@link #recheck} makes.
+     *
+     * @throws IllegalArgumentException If the item is not one of this session's.
+     */
+    public <T> void putData(ReviewItem item, DataKey<T> key, T value) {
+        check(item);
+        if (value == null) {
+            Map<DataKey<?>, Object> values = data.get(item);
+            if (values != null) {
+                values.remove(key);
+            }
+        } else {
+            data.computeIfAbsent(item, i -> new HashMap<>()).put(key, value);
+        }
+        dataListeners.forEach(listener -> listener.accept(item));
+    }
+
+    /** The value attached to an item under a key, or null. */
+    @SuppressWarnings("unchecked")
+    public <T> T getData(ReviewItem item, DataKey<T> key) {
+        check(item);
+        Map<DataKey<?>, Object> values = data.get(item);
+        return values == null ? null : (T) values.get(key);
+    }
+
+    /** Runs with the item whenever its data changes. */
+    public void addDataListener(Consumer<ReviewItem> listener) {
+        dataListeners.add(listener);
+    }
+
+    public void removeDataListener(Consumer<ReviewItem> listener) {
+        dataListeners.remove(listener);
+    }
+
+    private void check(ReviewItem item) {
+        int index = item.getPosition() - 1;
+        if (index < 0 || index >= items.size() || items.get(index) != item) {
+            throw new IllegalArgumentException("Line " + item.getLine() + " is not an item of this session");
+        }
     }
 }
