@@ -143,6 +143,11 @@ final class ChangeDetailPanel extends JPanel {
         showInSections(null);
     }
 
+    /** Shows the item on show again in the added sections, after its data changed. */
+    void refreshSections() {
+        showInSections(shown);
+    }
+
     private void showInSections(ReviewItem item) {
         shown = item;
         for (ReviewDetailSection section : added) {

@@ -1,6 +1,7 @@
 package edu.stanford.protege.kgcl;
 
 import org.incenp.obofoundry.kgcl.KGCLSyntaxError;
+import org.incenp.obofoundry.kgcl.KGCLTextTranslator;
 import org.incenp.obofoundry.kgcl.model.Change;
 import org.incenp.obofoundry.kgcl.model.EdgeChange;
 import org.incenp.obofoundry.kgcl.model.NodeChange;
@@ -315,6 +316,19 @@ public final class ReviewSession {
 
     public void removeOutOfDateListener(Runnable listener) {
         outOfDateListeners.remove(listener);
+    }
+
+    /**
+     * kgcl-java changes as KGCL text, one change per line, with the ontology's prefixes, so a
+     * list built in code (by the chat panel, say) is reviewed like one read from a file.
+     */
+    public static String textOf(List<Change> changes, OWLOntology ontology) {
+        KGCLTextTranslator writer = new KGCLTextTranslator(KgclChangeset.prefixesOf(ontology));
+        StringBuilder text = new StringBuilder();
+        for (Change change : changes) {
+            text.append(change.accept(writer)).append('\n');
+        }
+        return text.toString();
     }
 
     /** Previews the same text again against the ontology as it is now, and closes this session. */

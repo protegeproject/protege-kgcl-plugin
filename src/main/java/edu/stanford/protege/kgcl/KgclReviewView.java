@@ -1,5 +1,6 @@
 package edu.stanford.protege.kgcl;
 
+import org.incenp.obofoundry.kgcl.model.Change;
 import org.protege.editor.owl.model.OWLModelManager;
 import org.protege.editor.owl.ui.view.AbstractOWLViewComponent;
 import org.semanticweb.owlapi.model.IRI;
@@ -23,6 +24,7 @@ import javax.swing.JSplitPane;
 import javax.swing.JTable;
 import javax.swing.KeyStroke;
 import javax.swing.AbstractAction;
+import javax.swing.Action;
 import javax.swing.JTextField;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
@@ -48,6 +50,8 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 import java.util.concurrent.ExecutionException;
 
 /**
@@ -65,7 +69,7 @@ import java.util.concurrent.ExecutionException;
  * on, Protégé selects the entity of the line under review, after a short pause, so the class
  * hierarchy and the views that follow the selection show it as it is now.
  */
-public class KgclReviewView extends AbstractOWLViewComponent {
+public class KgclReviewView extends AbstractOWLViewComponent implements KgclReview {
 
     private static final Logger logger = LoggerFactory.getLogger(KgclReviewView.class);
     private static final String IDLE = "idle";
@@ -98,6 +102,11 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     private final JFileChooser chooser = new JFileChooser();
     private final NumberFormat numbers = NumberFormat.getIntegerInstance();
     private final Runnable onOutOfDate = () -> SwingUtilities.invokeLater(this::showOutOfDate);
+    // For other code (KgclReview): its listeners, its toolbar actions, and the data it attaches.
+    private final List<Consumer<ReviewItem>> selectionListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<ReviewSession>> sessionListeners = new CopyOnWriteArrayList<>();
+    private final JPanel extraActions = row();
+    private final Consumer<ReviewItem> onData = this::dataChanged;
 
     // The text and source of the list being checked or on show, kept for Re-check.
     private String text;
@@ -148,6 +157,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         add(split, BorderLayout.CENTER);
         showCounts(null);
         showPosition();
+        KgclReviews.opened(getOWLEditorKit(), this);
     }
 
     /**
@@ -193,7 +203,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         // Three rows, so the view fits beside the class hierarchy: actions, counts and messages, then
         // search and grouping.
         JPanel actions = row(open, paste, Box.createHorizontalStrut(8), source, Box.createHorizontalStrut(8), slot,
-                             applyAll, Box.createHorizontalGlue());
+                             applyAll, extraActions, Box.createHorizontalGlue());
         JPanel status = row();
         for (ReviewItem.Status st : ReviewItem.Status.values()) {
             // Sized for the largest count, so nothing shifts as numbers change. Unticked hides the status's lines.
@@ -434,9 +444,11 @@ public class KgclReviewView extends AbstractOWLViewComponent {
     private void show(ReviewSession session) {
         ReviewSession old = model.getSession();
         if (old != null) {
+            old.removeDataListener(onData);
             old.close();
         }
         model.setSession(session, this::name);
+        session.addDataListener(onData);
         shownText = text;
         shownSource = sourceName;
         session.addOutOfDateListener(onOutOfDate);
@@ -451,6 +463,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
             slotCards.show(slot, IDLE);
             applyAll.setEnabled(session.getChangeset().canApply());
         }
+        sessionListeners.forEach(listener -> listener.accept(session));
     }
 
     /** An entity's name as the user has chosen to see names (label, ID, ...). */
@@ -506,9 +519,71 @@ public class KgclReviewView extends AbstractOWLViewComponent {
         if (item == null) {
             // Nothing selected, or a group header.
             detail.clear();
-            return;
+        } else {
+            detail.show(ChangeDescriber.describe(item, model.getSession().getOntology(), this::name));
         }
-        detail.show(ChangeDescriber.describe(item, model.getSession().getOntology(), this::name));
+        selectionListeners.forEach(listener -> listener.accept(item));
+    }
+
+    // Other code changed an item's data: redraw its row, and the added detail sections if it is on show.
+    private void dataChanged(ReviewItem item) {
+        int row = model.rowOf(item);
+        if (row >= 0) {
+            model.fireTableRowsUpdated(row, row);
+        }
+        if (item == getSelectedItem()) {
+            detail.refreshSections();
+        }
+    }
+
+    // KgclReview: what other code (accept/reject, the chat panel) can do with this view.
+
+    @Override
+    public void open(String kgcl, String sourceName) {
+        start(kgcl, sourceName);
+    }
+
+    @Override
+    public void open(List<Change> changes, String sourceName) {
+        start(ReviewSession.textOf(changes, getOWLModelManager().getActiveOntology()), sourceName);
+    }
+
+    @Override
+    public ReviewSession getSession() {
+        return model.getSession();
+    }
+
+    @Override
+    public ReviewItem getSelectedItem() {
+        int row = table.getSelectedRow();
+        return row < 0 || row >= model.getRowCount() ? null : model.getItem(row);
+    }
+
+    @Override
+    public void addSelectionListener(Consumer<ReviewItem> listener) {
+        selectionListeners.add(listener);
+    }
+
+    @Override
+    public void addSessionListener(Consumer<ReviewSession> listener) {
+        sessionListeners.add(listener);
+    }
+
+    @Override
+    public void addColumn(ReviewColumn column) {
+        model.addColumn(column);
+        configureColumns();
+    }
+
+    @Override
+    public void addDetailSection(ReviewDetailSection section) {
+        detail.addSection(section);
+    }
+
+    @Override
+    public void addToolbarAction(Action action) {
+        extraActions.add(new JButton(action));
+        extraActions.revalidate();
     }
 
     /** Selects an entity in Protégé, as a click on it in any other view does. */
@@ -538,6 +613,7 @@ public class KgclReviewView extends AbstractOWLViewComponent {
 
     @Override
     protected void disposeOWLView() {
+        KgclReviews.closed(getOWLEditorKit(), this);
         follower.setOn(false);
         cancel();
         ReviewSession session = model.getSession();
