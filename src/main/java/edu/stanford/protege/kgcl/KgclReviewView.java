@@ -208,7 +208,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         JPanel status = row();
         for (ReviewItem.Status st : ReviewItem.Status.values()) {
             // Sized for the largest count, so nothing shifts as numbers change. Unticked hides the status's lines.
-            JCheckBox count = new JCheckBox(st + " 888,888", true);
+            JCheckBox count = new JCheckBox(countLabel(st, 888_888), true);
             fixWidth(count, count.getPreferredSize().width + 12);
             count.addActionListener(e -> rearrange(() -> model.showStatuses(shownStatuses())));
             counts.put(st, count);
@@ -600,7 +600,12 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
 
     private void showCounts(ReviewSession session) {
         counts.forEach((status, box) -> box.setText(
-                status + " " + numbers.format(session == null ? 0 : session.getCount(status))));
+                countLabel(status, session == null ? 0 : session.getCount(status))));
+    }
+
+    /** A status check box's text, for example "will apply (4)", as in the group headers. */
+    static String countLabel(ReviewItem.Status status, int count) {
+        return status + " (" + NumberFormat.getIntegerInstance().format(count) + ")";
     }
 
     private void setSource(String name) {
