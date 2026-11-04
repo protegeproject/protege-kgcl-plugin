@@ -1,6 +1,7 @@
 package edu.stanford.protege.kgcl;
 
 import org.incenp.obofoundry.kgcl.model.Change;
+import org.protege.editor.core.ui.util.UIUtil;
 import org.protege.editor.owl.model.OWLModelManager;
 import org.protege.editor.owl.ui.view.AbstractOWLViewComponent;
 import org.semanticweb.owlapi.model.IRI;
@@ -15,7 +16,6 @@ import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComboBox;
 import javax.swing.JComponent;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JProgressBar;
@@ -46,6 +46,7 @@ import java.io.File;
 import java.io.IOException;
 import java.text.NumberFormat;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -99,7 +100,6 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     private final CardLayout slotCards = new CardLayout();
     private final JPanel slot = new JPanel(slotCards);
     private final JButton applyAll = new JButton("Apply all");
-    private final JFileChooser chooser = new JFileChooser();
     private final NumberFormat numbers = NumberFormat.getIntegerInstance();
     private final Runnable onOutOfDate = () -> SwingUtilities.invokeLater(this::showOutOfDate);
     // For other code (KgclReview): its listeners, its toolbar actions, and the data it attaches.
@@ -363,10 +363,11 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     }
 
     private void open() {
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+        // Protégé's chooser: the native one on macOS, and Protégé's last folder.
+        File file = UIUtil.openFile(this, "Open KGCL", "KGCL", Collections.emptySet());
+        if (file == null) {
             return;
         }
-        File file = chooser.getSelectedFile();
         try {
             start(KgclFiles.read(file.toPath()), file.getName());
         } catch (IOException e) {
