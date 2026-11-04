@@ -463,7 +463,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
             showOutOfDate();
         } else {
             slotCards.show(slot, IDLE);
-            applyAll.setEnabled(session.getChangeset().canApply());
+            applyAll.setEnabled(canApplyAll(session));
         }
         sessionListeners.forEach(listener -> listener.accept(session));
     }
@@ -495,8 +495,14 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
             setSource(shownSource == null ? "No change list" : shownSource);
             slotCards.show(slot, IDLE);
             setMessage("Cancelled.");
+            applyAll.setEnabled(canApplyAll(model.getSession()));
             showOutOfDate();
         }
+    }
+
+    /** Whether Apply all is on for a list on show: one is shown, it is up to date, and it has no syntax errors. */
+    static boolean canApplyAll(ReviewSession session) {
+        return session != null && !session.isOutOfDate() && session.getChangeset().canApply();
     }
 
     private void applyAll() {
