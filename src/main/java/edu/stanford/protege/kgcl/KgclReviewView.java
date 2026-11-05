@@ -117,6 +117,8 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     private String shownText;
     private String shownSource;
     private SwingWorker<ReviewSession, Void> worker;
+    // The running preview's session, to close if it is cancelled after all.
+    private SessionHandoff handoff;
 
     @Override
     protected void initialiseOWLView() {
@@ -409,11 +411,15 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         applyAll.setEnabled(false);
         slotCards.show(slot, WORKING);
         OWLModelManager modelManager = getOWLModelManager();
+        SessionHandoff startedHandoff = new SessionHandoff();
         SwingWorker<ReviewSession, Void> started = new SwingWorker<ReviewSession, Void>() {
             @Override
             protected ReviewSession doInBackground() {
                 // As in the Apply dialog, Protégé's current reasoner; only deepen and shallow use it.
-                return ReviewSession.open(kgcl, modelManager.getActiveOntology(), modelManager.getReasoner());
+                ReviewSession built = ReviewSession.open(kgcl, modelManager.getActiveOntology(),
+                                                         modelManager.getReasoner());
+                startedHandoff.built(built);
+                return built;
             }
 
             @Override
@@ -425,6 +431,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
             }
         };
         worker = started;
+        handoff = startedHandoff;
         started.execute();
     }
 
@@ -498,6 +505,8 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         if (worker != null) {
             SwingWorker<ReviewSession, Void> running = worker;
             worker = null;
+            // A preview past its last check for interruption still finishes; its session is closed then.
+            handoff.abandon();
             running.cancel(true);
             // Back to the list on show, if any.
             text = shownText;
