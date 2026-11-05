@@ -37,6 +37,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Component;
 import java.awt.Dimension;
+import java.awt.Frame;
 import java.awt.Toolkit;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.event.ActionEvent;
@@ -184,8 +185,10 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     private JComponent toolbar() {
         JButton open = new JButton("Open…");
         JButton paste = new JButton("Paste");
+        JButton edit = new JButton("Edit…");
         open.addActionListener(e -> open());
         paste.addActionListener(e -> paste());
+        edit.addActionListener(e -> edit());
         applyAll.addActionListener(e -> applyAll());
         applyAll.setEnabled(false);
 
@@ -203,8 +206,8 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         fixWidth(source, 180);
         // Three rows, so the view fits beside the class hierarchy: actions, counts and messages, then
         // search and grouping.
-        JPanel actions = row(open, paste, Box.createHorizontalStrut(8), source, Box.createHorizontalStrut(8), slot,
-                             applyAll, extraActions, Box.createHorizontalGlue());
+        JPanel actions = row(open, paste, edit, Box.createHorizontalStrut(8), source, Box.createHorizontalStrut(8),
+                             slot, applyAll, extraActions, Box.createHorizontalGlue());
         JPanel status = row();
         for (ReviewItem.Status st : ReviewItem.Status.values()) {
             // Sized for the largest count, so nothing shifts as numbers change. Unticked hides the status's lines.
@@ -382,6 +385,12 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         } catch (Exception e) {
             setMessage("The clipboard holds no text.");
         }
+    }
+
+    /** Opens the list on show in the Apply KGCL dialog, to change, save, and bring back with Review…. */
+    private void edit() {
+        Frame owner = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, this);
+        new ApplyKgclDialog(owner, getOWLEditorKit(), shownText == null ? "" : shownText).setVisible(true);
     }
 
     private void recheck() {

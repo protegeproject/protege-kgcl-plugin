@@ -46,7 +46,8 @@ final class ApplyKgclDialog extends JDialog {
     // The result of the last Check or Apply, while it still describes the text.
     private KgclChangeset checked;
 
-    ApplyKgclDialog(Frame owner, OWLEditorKit editorKit) {
+    /** A dialog for a Protégé window, its editor holding {@code text} to start with. */
+    ApplyKgclDialog(Frame owner, OWLEditorKit editorKit, String text) {
         super(owner, "Apply KGCL", true);
         this.editorKit = editorKit;
         this.modelManager = editorKit.getModelManager();
@@ -100,6 +101,8 @@ final class ApplyKgclDialog extends JDialog {
         add(target, BorderLayout.NORTH);
         add(center, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
+        input.setText(text);
+        input.setCaretPosition(0);
         pack();
         setLocationRelativeTo(owner);
     }
