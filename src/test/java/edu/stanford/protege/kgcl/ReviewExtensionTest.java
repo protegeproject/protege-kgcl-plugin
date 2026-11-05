@@ -196,6 +196,38 @@ class ReviewExtensionTest {
     }
 
     @Test
+    void aListGoesToTheWindowsOpenView() {
+        Hooks hooks = new Hooks();
+        Object window = new Object();
+        KgclReviews.opened(window, hooks);
+        KgclReviews.open(window, "delete pizza:American", "changes.kgcl");
+
+        assertEquals(List.of("open changes.kgcl"), hooks.calls);
+        KgclReviews.closed(window, hooks);
+    }
+
+    /** Protégé creates a view only when it is first shown, after the tab that holds it is added. */
+    @Test
+    void aListWaitsForTheWindowsNextViewOnce() {
+        Object window = new Object();
+        KgclReviews.open(window, "delete pizza:American", "changes.kgcl");
+        Hooks elsewhere = new Hooks();
+        Object other = new Object();
+        KgclReviews.opened(other, elsewhere);
+        Hooks first = new Hooks();
+        KgclReviews.opened(window, first);
+        KgclReviews.closed(window, first);
+        Hooks second = new Hooks();
+        KgclReviews.opened(window, second);
+
+        assertEquals(List.of(), elsewhere.calls);
+        assertEquals(List.of("open changes.kgcl"), first.calls);
+        assertEquals(List.of(), second.calls);
+        KgclReviews.closed(other, elsewhere);
+        KgclReviews.closed(window, second);
+    }
+
+    @Test
     void aWindowWithoutAViewHasNone() {
         assertNull(KgclReviews.find(null));
         Hooks hooks = new Hooks();

@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Where other code finds the KGCL Review views and adds to them. An extension registered here is
@@ -16,6 +17,8 @@ public final class KgclReviews {
     private static final List<ReviewExtension> extensions = new CopyOnWriteArrayList<>();
     // One view per Protégé window (editor kit) at most is found; weak, so a closed window is let go.
     private static final Map<Object, KgclReview> views = new WeakHashMap<>();
+    // A list waiting for a window's view to open: Protégé creates a view only when it is first shown.
+    private static final Map<Object, Consumer<KgclReview>> waiting = new WeakHashMap<>();
 
     private KgclReviews() {
     }
@@ -41,11 +44,25 @@ public final class KgclReviews {
         return views.get(editorKit);
     }
 
+    /** Opens a KGCL text in a window's view, or, when it has none yet, in the next one that opens there. */
+    static void open(Object editorKit, String kgcl, String sourceName) {
+        KgclReview review = views.get(editorKit);
+        if (review != null) {
+            review.open(kgcl, sourceName);
+        } else {
+            waiting.put(editorKit, view -> view.open(kgcl, sourceName));
+        }
+    }
+
     /** A view has opened: registers it, and installs every extension in it. */
     static void opened(Object editorKit, KgclReview review) {
         views.put(editorKit, review);
         for (ReviewExtension extension : extensions) {
             extension.install(review);
+        }
+        Consumer<KgclReview> list = waiting.remove(editorKit);
+        if (list != null) {
+            list.accept(review);
         }
     }
 

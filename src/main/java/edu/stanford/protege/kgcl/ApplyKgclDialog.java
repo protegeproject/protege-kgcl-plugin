@@ -2,6 +2,7 @@ package edu.stanford.protege.kgcl;
 
 import org.protege.editor.core.platform.OSUtils;
 import org.protege.editor.core.ui.util.UIUtil;
+import org.protege.editor.owl.OWLEditorKit;
 import org.protege.editor.owl.model.OWLModelManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -33,6 +34,7 @@ final class ApplyKgclDialog extends JDialog {
 
     private static final Logger logger = LoggerFactory.getLogger(ApplyKgclDialog.class);
 
+    private final OWLEditorKit editorKit;
     private final OWLModelManager modelManager;
     private final JTextArea input = new JTextArea(14, 80);
     private final JTextArea details = new JTextArea(10, 80);
@@ -44,9 +46,10 @@ final class ApplyKgclDialog extends JDialog {
     // The result of the last Check or Apply, while it still describes the text.
     private KgclChangeset checked;
 
-    ApplyKgclDialog(Frame owner, OWLModelManager modelManager) {
+    ApplyKgclDialog(Frame owner, OWLEditorKit editorKit) {
         super(owner, "Apply KGCL", true);
-        this.modelManager = modelManager;
+        this.editorKit = editorKit;
+        this.modelManager = editorKit.getModelManager();
 
         Font mono = new Font(Font.MONOSPACED, Font.PLAIN, input.getFont().getSize());
         input.setFont(mono);
@@ -62,10 +65,12 @@ final class ApplyKgclDialog extends JDialog {
         JButton open = new JButton("Open…");
         JButton save = new JButton("Save…");
         JButton check = new JButton("Check");
+        JButton review = new JButton("Review…");
         JButton close = new JButton("Close");
         open.addActionListener(e -> open());
         save.addActionListener(e -> save());
         check.addActionListener(e -> check());
+        review.addActionListener(e -> review());
         apply.addActionListener(e -> apply());
         saveRejected.addActionListener(e -> saveRejected());
         close.addActionListener(e -> dispose());
@@ -76,6 +81,7 @@ final class ApplyKgclDialog extends JDialog {
         buttons.add(open);
         buttons.add(save);
         buttons.add(check);
+        buttons.add(review);
         buttons.add(apply);
         buttons.add(saveRejected);
         buttons.add(close);
@@ -119,6 +125,12 @@ final class ApplyKgclDialog extends JDialog {
         KgclChangeset cs = prepareAndShow();
         setStatus(ChangesetReport.preview(cs));
         apply.setEnabled(cs.canApply());
+    }
+
+    /** Hands the text to the KGCL Review tab, line by line with before and after, and closes the dialog. */
+    private void review() {
+        KgclReviewTab.review(editorKit, input.getText(), file != null ? file.getName() : "Text from Apply KGCL");
+        dispose();
     }
 
     private void apply() {
