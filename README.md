@@ -29,6 +29,37 @@ changes, and applies them through Protégé, so that a KGCL run can be undone li
 Identifiers can be CURIEs with the ontology's own prefixes (`pizza:Margherita`), full IRIs in angle
 brackets, or labels in quotes (`'margherita'`). Files are read and written as UTF-8.
 
+### Reviewing a change list
+
+The **KGCL Review** tab (**Window → Tabs → KGCL Review**) shows a change list line by line, next to the class
+hierarchy, before anything is applied. The view alone is **Window → Views → Ontology views → KGCL review**.
+
+- **Open…** a `.kgcl` file or **Paste** KGCL text. The list is checked in the background (with **Cancel**);
+  Protégé keeps responding. Lines with a syntax error are listed too, and the other lines are still checked.
+- Each line gets a status: *will apply*, *already true*, *nothing to do*, *rejected* (with the reason) or *syntax
+  error*, shown with its own icon (✓ = – ✕ !) as well as its name. The counts above the list are also check
+  boxes: untick one to hide those lines.
+- Click a column header to sort (again for descending, a third time for the input order, which is the order the
+  changes would be applied in). **Group by** type, status or entity; a click on a group header collapses it.
+  **Search** finds lines whose KGCL, or whose entities' names, IRIs or IDs (`GO_0008150` or `GO:0008150`),
+  contain every word.
+- The right side shows the selected line: its status and KGCL, then **Before / after** for the entity it is
+  about (labels, synonyms, definitions, parents as small trees, …), with removed facts struck through and marked
+  `−`, added ones marked `+`, and for a replaced text only the changed words marked. **Axioms** lists the OWL
+  axioms the line would remove and add, in the same place. Entity names are links: a click selects the entity in
+  Protégé.
+- **Previous** and **Next** (or Option/Alt+Up and Down) step through the lines shown, with "n of N". With
+  **Follow in hierarchy** on, Protégé selects the entity of the line, a moment after the last step, so the class
+  hierarchy and the other views show it. The hierarchy shows the ontology as it is now; the after state is in the
+  detail. For a class the list creates, it shows the nearest existing parent, and the detail says so.
+- **Apply all** applies the lines that are not rejected, as one undo step, like **Tools → Apply KGCL...**. It is
+  off while any line has a syntax error. After any change to the ontology the list says it is out of date;
+  **Re-check** checks it again.
+
+Every line is checked against the ontology as it is before the list (see *Batch semantics* below), so a line
+that removes a synonym an earlier line of the same list adds is rejected. That is expected; run such lines
+separately.
+
 ## Installing
 
 Requires Protégé 5.6 (OWL API 4) and Java 11 or later.
@@ -48,6 +79,15 @@ Copy `target/protege-kgcl-plugin-<version>.jar` into Protégé's `plugins` folde
 | `ChangesetReport` | Turns a changeset into the summary and detail text the dialog shows. |
 | `KgclFiles` | Reads and writes KGCL files as UTF-8, including the rejected-changes file (with KGCL-Java's `KGCLWriter`). |
 | `ApplyKgclDialog`, `ApplyKgclAction` | The dialog and its Tools-menu entry (`plugin.xml`). |
+| `KgclApplier` | Applies a changeset through Protégé, for the dialog and the review view alike. |
+| `ReviewSession`, `ReviewItem` | A change list under review: one immutable item per line (status, reason, its own added and removed axioms, the entities it uses, what the hierarchy follows). Watches the ontology to say when it is out of date. |
+| `KgclLines`, `ReferenceIndex` | Reading KGCL line by line, so every change knows its line and good lines survive a bad one; an index that answers KGCL-Java's whole-ontology lookups fast. |
+| `EntityFacts`, `ChangeDescriber`, `ChangeDescription` | What an entity looks like before and after a line, without applying it, and how each change type is described (one method per KGCL command, through KGCL-Java's change visitor). |
+| `KgclReviewView`, `KgclReviewTab` | The view and its tab (`plugin.xml`, `viewconfig-kgclreviewtab.xml`). |
+| `ReviewTableModel`, `ReviewRowSorter`, `ReviewRenderers` | The change list: sorting, grouping, filtering and search in the model; header clicks and arrows; status icons and group headers. |
+| `ChangeDetailHtml`, `ChangeDetailPanel`, `DescriptionCache` | The detail: HTML made from a description (word diff, parent trees, axioms), its fixed layout, and the last few descriptions. |
+| `SelectionFollower` | Sends the selected line's entity to Protégé's selection after a short pause. |
+| `KgclReview`, `KgclReviews`, `ReviewExtension`, `ReviewColumn`, `ReviewDetailSection` | How other code (accept and reject, the chat panel) opens lists in the view and adds columns, detail sections, toolbar actions and per-item data. |
 
 ### Design decisions
 
@@ -87,6 +127,26 @@ with a newline; text typed into a dialog usually doesn't.
 policy; a changeset that uses `AUTOID:` is refused with a message until the plugin is connected to
 Protégé's entity-ID settings.
 
+**The review only reads.** Opening a list previews every line, as **Check** does, and applies nothing
+until **Apply all**. The preview runs off the Swing thread; an edit made meanwhile marks the result out of
+date instead of being blocked. Nothing is re-checked automatically, so a long list does not run again on
+every edit elsewhere.
+
+**The view does not jump.** Every part of the toolbar and the detail keeps its size whatever it shows:
+counts, the source name and "n of N" have fixed widths, the detail's header a fixed height, **Before / after**
+and **Axioms** share one place, and added detail sections keep the height they had when added.
+
+**Sorting and grouping are done in the table model.** Group headers are rows of the model rather than a tree,
+so Swing still paints only the visible rows; header clicks go through a `RowSorter` that only shows the arrows.
+Cells read text worked out once per line and never call the OWL API. A line's before and after is described
+only when it is selected.
+
+**Other code plugs in without changing the view.** `KgclReviews.register` installs a `ReviewExtension` in
+every review view; through `KgclReview` it can open a list (KGCL text, or KGCL-Java `Change` objects, which are
+written as KGCL text first), follow the selection, add columns (the view's own five are `ReviewColumn`s too),
+detail sections and toolbar actions, and attach its own data to items. The bundle exports no package, so
+this is for code in this plugin.
+
 ### Known issues in KGCL-Java 1.0.4
 
 Pinned in `KgclCoreQuirksTest`, so that an upgrade that changes them is noticed:
@@ -108,8 +168,11 @@ check its second class ([gouttegd/kgcl-java#11](https://github.com/gouttegd/kgcl
 mvn clean verify
 ```
 
-runs the unit tests (every KGCL command, undo, batch semantics, unusual input, round trips, files) and
-then `BundleManifestIT`, which checks the built bundle: what it embeds (KGCL-Java and its
+runs the unit tests (every KGCL command, undo, batch semantics, unusual input, round trips, files, the
+review's model, descriptions and layout) and then the integration tests. `ReviewPerformanceIT` times the
+review on 10,000 lines against a generated ontology of 50,000 classes (preview under 10 s; sorting, grouping,
+filtering and search under 200 ms; describing a line under 100 ms; under 200 MB). `BundleManifestIT` checks
+the built bundle: what it embeds (KGCL-Java and its
 dependencies, one Jackson version), what it must not embed (the OWL API, slf4j and Guava come from
 Protégé), and the package imports Protégé's OSGi container resolves. Tests use a small pizza ontology
 under `example.invalid`, like Protégé's own tests.

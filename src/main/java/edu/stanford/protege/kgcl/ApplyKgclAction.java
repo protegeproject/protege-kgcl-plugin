@@ -20,6 +20,6 @@ public class ApplyKgclAction extends ProtegeOWLAction {
     @Override
     public void actionPerformed(ActionEvent e) {
         Frame owner = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, getOWLWorkspace());
-        new ApplyKgclDialog(owner, getOWLModelManager()).setVisible(true);
+        new ApplyKgclDialog(owner, getOWLEditorKit(), "").setVisible(true);
     }
 }

@@ -1,6 +1,8 @@
 package edu.stanford.protege.kgcl;
 
-import org.protege.editor.owl.model.ChangeListMinimizer;
+import org.protege.editor.core.platform.OSUtils;
+import org.protege.editor.core.ui.util.UIUtil;
+import org.protege.editor.owl.OWLEditorKit;
 import org.protege.editor.owl.model.OWLModelManager;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -8,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import javax.swing.BorderFactory;
 import javax.swing.JButton;
 import javax.swing.JDialog;
-import javax.swing.JFileChooser;
 import javax.swing.JLabel;
 import javax.swing.JOptionPane;
 import javax.swing.JPanel;
@@ -23,6 +24,7 @@ import java.awt.Frame;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
 
 /**
  * Lets the user type, open or save KGCL, check it against the active ontology, apply it, and save
@@ -32,21 +34,23 @@ final class ApplyKgclDialog extends JDialog {
 
     private static final Logger logger = LoggerFactory.getLogger(ApplyKgclDialog.class);
 
+    private final OWLEditorKit editorKit;
     private final OWLModelManager modelManager;
     private final JTextArea input = new JTextArea(14, 80);
     private final JTextArea details = new JTextArea(10, 80);
     private final JLabel status = new JLabel("Type or open KGCL changes, then Check.");
     private final JButton apply = new JButton("Apply");
     private final JButton saveRejected = new JButton("Save rejected…");
-    private final JFileChooser chooser = new JFileChooser();
     // The file the text was opened from or saved to, if any.
     private File file;
     // The result of the last Check or Apply, while it still describes the text.
     private KgclChangeset checked;
 
-    ApplyKgclDialog(Frame owner, OWLModelManager modelManager) {
+    /** A dialog for a Protégé window, its editor holding {@code text} to start with. */
+    ApplyKgclDialog(Frame owner, OWLEditorKit editorKit, String text) {
         super(owner, "Apply KGCL", true);
-        this.modelManager = modelManager;
+        this.editorKit = editorKit;
+        this.modelManager = editorKit.getModelManager();
 
         Font mono = new Font(Font.MONOSPACED, Font.PLAIN, input.getFont().getSize());
         input.setFont(mono);
@@ -62,10 +66,12 @@ final class ApplyKgclDialog extends JDialog {
         JButton open = new JButton("Open…");
         JButton save = new JButton("Save…");
         JButton check = new JButton("Check");
+        JButton review = new JButton("Review…");
         JButton close = new JButton("Close");
         open.addActionListener(e -> open());
         save.addActionListener(e -> save());
         check.addActionListener(e -> check());
+        review.addActionListener(e -> review());
         apply.addActionListener(e -> apply());
         saveRejected.addActionListener(e -> saveRejected());
         close.addActionListener(e -> dispose());
@@ -76,6 +82,7 @@ final class ApplyKgclDialog extends JDialog {
         buttons.add(open);
         buttons.add(save);
         buttons.add(check);
+        buttons.add(review);
         buttons.add(apply);
         buttons.add(saveRejected);
         buttons.add(close);
@@ -94,6 +101,8 @@ final class ApplyKgclDialog extends JDialog {
         add(target, BorderLayout.NORTH);
         add(center, BorderLayout.CENTER);
         add(south, BorderLayout.SOUTH);
+        input.setText(text);
+        input.setCaretPosition(0);
         pack();
         setLocationRelativeTo(owner);
     }
@@ -121,21 +130,18 @@ final class ApplyKgclDialog extends JDialog {
         apply.setEnabled(cs.canApply());
     }
 
+    /** Hands the text to the KGCL Review tab, line by line with before and after, and closes the dialog. */
+    private void review() {
+        KgclReviewTab.review(editorKit, input.getText(), file != null ? file.getName() : "Text from Apply KGCL");
+        dispose();
+    }
+
     private void apply() {
         // Prepare again: the ontology may have been edited since the check.
         KgclChangeset cs = prepareAndShow();
         apply.setEnabled(false);
-        if (!cs.canApply()) {
-            setStatus("Nothing applied. " + ChangesetReport.summary(cs));
-            return;
-        }
-        // Protégé applies the changes after the same minimisation, so this is what it will apply.
-        int applied = new ChangeListMinimizer().getMinimisedChanges(cs.getOwlChanges()).size();
         try {
-            if (applied > 0) {
-                modelManager.applyChanges(cs.getOwlChanges());
-            }
-            setStatus(ChangesetReport.applied(cs, applied));
+            setStatus(KgclApplier.apply(modelManager, cs));
         } catch (RuntimeException e) {
             logger.error("Applying KGCL changes failed", e);
             setStatus(ChangesetReport.applyFailed(e));
@@ -144,10 +150,11 @@ final class ApplyKgclDialog extends JDialog {
     }
 
     private void open() {
-        if (chooser.showOpenDialog(this) != JFileChooser.APPROVE_OPTION) {
+        // Protégé's chooser: the native one on macOS, and Protégé's last folder.
+        File selected = UIUtil.openFile(this, "Open KGCL", "KGCL", Collections.emptySet());
+        if (selected == null) {
             return;
         }
-        File selected = chooser.getSelectedFile();
         try {
             input.setText(KgclFiles.read(selected.toPath()));
             input.setCaretPosition(0);
@@ -190,15 +197,18 @@ final class ApplyKgclDialog extends JDialog {
         }
     }
 
-    /** Asks for a file to save to, suggesting {@code suggested}; asks before overwriting. */
+    /**
+     * Asks for a file to save to, suggesting {@code suggested}'s name in Protégé's last folder; asks before
+     * overwriting, except on macOS, whose native dialog asks itself.
+     */
     private Path chooseSaveTarget(File suggested) {
-        chooser.setSelectedFile(suggested);
-        if (chooser.showSaveDialog(this) != JFileChooser.APPROVE_OPTION) {
+        File target = UIUtil.saveFile(this, "Save KGCL", "KGCL", Collections.emptySet(), suggested.getName());
+        if (target == null) {
             return null;
         }
-        File target = chooser.getSelectedFile();
-        if (target.exists() && JOptionPane.showConfirmDialog(this, target.getName() + " exists. Replace it?",
-                "Save KGCL", JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
+        if (!OSUtils.isOSX() && target.exists()
+            && JOptionPane.showConfirmDialog(this, target.getName() + " exists. Replace it?", "Save KGCL",
+                                             JOptionPane.OK_CANCEL_OPTION) != JOptionPane.OK_OPTION) {
             return null;
         }
         return target.toPath();

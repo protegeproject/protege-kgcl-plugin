@@ -1,7 +1,7 @@
 package edu.stanford.protege.kgcl;
 
 import org.incenp.obofoundry.kgcl.AutoIDAllocator;
-import org.incenp.obofoundry.kgcl.KGCLHelper;
+import org.incenp.obofoundry.kgcl.KGCLReader;
 import org.incenp.obofoundry.kgcl.KGCLSyntaxError;
 import org.incenp.obofoundry.kgcl.KGCLTextTranslator;
 import org.incenp.obofoundry.kgcl.RejectedChange;
@@ -11,6 +11,7 @@ import org.incenp.obofoundry.kgcl.model.NodeCreation;
 import org.incenp.obofoundry.kgcl.model.NodeObsoletion;
 import org.incenp.obofoundry.kgcl.owl.DirectOWLTranslator;
 import org.incenp.obofoundry.kgcl.owl.OntologyBasedLabelResolver;
+import org.semanticweb.owlapi.model.AddAxiom;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
 import org.semanticweb.owlapi.model.OWLAnnotationValue;
@@ -22,6 +23,7 @@ import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
 import org.semanticweb.owlapi.model.OWLOntologyChange;
 import org.semanticweb.owlapi.model.PrefixManager;
+import org.semanticweb.owlapi.model.RemoveAxiom;
 import org.semanticweb.owlapi.model.parameters.Imports;
 import org.semanticweb.owlapi.reasoner.OWLReasoner;
 import org.semanticweb.owlapi.util.DefaultPrefixManager;
@@ -35,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.CancellationException;
 
 /**
  * A KGCL text parsed and translated into OWL changes for one ontology, without applying them.
@@ -46,17 +49,19 @@ public final class KgclChangeset {
 
     private final List<KGCLSyntaxError> syntaxErrors;
     private final List<Change> changes;
+    private final List<Integer> lines;
     private final List<OWLOntologyChange> owlChanges;
     private final List<RejectedChange> rejectedChanges;
     private final List<Result> results;
     private final Set<String> unallocatedIds;
     private final PrefixManager prefixManager;
 
-    private KgclChangeset(List<KGCLSyntaxError> syntaxErrors, List<Change> changes, List<Result> results,
-                          List<RejectedChange> rejectedChanges, Set<String> unallocatedIds,
-                          PrefixManager prefixManager) {
+    private KgclChangeset(List<KGCLSyntaxError> syntaxErrors, List<Change> changes, List<Integer> lines,
+                          List<Result> results, List<RejectedChange> rejectedChanges,
+                          Set<String> unallocatedIds, PrefixManager prefixManager) {
         this.syntaxErrors = Collections.unmodifiableList(syntaxErrors);
         this.changes = Collections.unmodifiableList(changes);
+        this.lines = Collections.unmodifiableList(lines);
         this.results = Collections.unmodifiableList(results);
         List<OWLOntologyChange> owlChanges = new ArrayList<>();
         results.forEach(r -> owlChanges.addAll(r.owlChanges));
@@ -74,50 +79,96 @@ public final class KgclChangeset {
      * @param kgcl     The KGCL instructions.
      * @param ontology The ontology the changes are meant for. It is only read.
      * @param reasoner A reasoner over that ontology; only some changes need it (deepen, shallow).
+     * @throws java.util.concurrent.CancellationException If the thread is interrupted.
      */
     public static KgclChangeset prepare(String kgcl, OWLOntology ontology, OWLReasoner reasoner) {
         PrefixManager prefixManager = prefixesOf(ontology);
         // A byte-order mark (written by some Windows editors) would be a syntax error.
         String text = kgcl.startsWith("\uFEFF") ? kgcl.substring(1) : kgcl;
-        // KGCL-Java's grammar wants every line ended, including the last one of a multi-line text.
-        text = text.endsWith("\n") ? text : text + "\n";
+        // Read line by line, so that each change knows its line and an error does not hide the
+        // other lines: KGCL-Java gives a change no line, and reads nothing from a text with an error.
+        KGCLReader reader = new KGCLReader();
+        reader.setPrefixManager(prefixManager);
+        reader.setLabelResolver(new OntologyBasedLabelResolver(ontology));
         List<KGCLSyntaxError> errors = new ArrayList<>();
-        List<Change> changes = KGCLHelper.parse(text, prefixManager, errors,
-                                                new OntologyBasedLabelResolver(ontology));
-        if (!errors.isEmpty()) {
-            return new KgclChangeset(errors, changes, new ArrayList<>(), new ArrayList<>(),
-                                     new TreeSet<>(), prefixManager);
+        List<Integer> lines = new ArrayList<>();
+        for (KgclLines.Line line : KgclLines.split(text)) {
+            checkCancelled();
+            int errorsBefore = reader.getErrors().size();
+            // KGCL-Java's grammar wants every line ended.
+            reader.read(line.text + "\n", false);
+            // An error at the end of the text (an unclosed quote) is on the line after; keep it on this one.
+            int lastLine = line.number + (int) line.text.chars().filter(c -> c == '\n').count();
+            for (KGCLSyntaxError error : reader.getErrors().subList(errorsBefore, reader.getErrors().size())) {
+                errors.add(new KGCLSyntaxError(Math.min(line.number + error.getLine() - 1, lastLine),
+                                               error.getPosition(), error.getMessage()));
+            }
+            while (lines.size() < reader.getChangeSet().size()) {
+                lines.add(line.number);
+            }
         }
+        // The lines that were read are previewed even when others have errors, but nothing can
+        // be applied until every line is fixed (canApply).
+        List<Change> changes = new ArrayList<>(reader.getChangeSet());
 
         // Automatic IDs (AUTOID:...) need an ID policy; until we have one, such changes are refused.
         AutoIDAllocator idAllocator = new AutoIDAllocator(null);
         if (!idAllocator.reallocate(changes)) {
-            return new KgclChangeset(errors, changes, new ArrayList<>(), new ArrayList<>(),
+            return new KgclChangeset(errors, changes, lines, new ArrayList<>(), new ArrayList<>(),
                                      new TreeSet<>(idAllocator.getUnallocatedIDs()), prefixManager);
         }
 
         // The translator may reject a part of a change (changing a definition is a removal plus an
         // addition), so its reasons are collected here and recorded against the change as written.
         List<String> reasons = new ArrayList<>();
-        DirectOWLTranslator translator = new DirectOWLTranslator(ontology, reasoner);
+        DirectOWLTranslator translator = new DirectOWLTranslator(ReferenceIndex.wrap(ontology), reasoner);
         translator.addRejectListener((change, reason) -> reasons.add(reason));
         AxiomTracker tracker = new AxiomTracker(ontology);
         List<Result> results = new ArrayList<>();
         List<RejectedChange> rejected = new ArrayList<>();
-        for (Change change : changes) {
+        for (int i = 0; i < changes.size(); i++) {
+            checkCancelled();
+            Change change = changes.get(i);
+            int line = lines.get(i);
             int reasonsBefore = reasons.size();
-            List<OWLOntologyChange> translated = change.accept(translator);
+            List<OWLOntologyChange> translated = against(ontology, change.accept(translator));
             String reason = reasons.size() > reasonsBefore
                     ? String.join("; ", new LinkedHashSet<>(reasons.subList(reasonsBefore, reasons.size())))
                     : tracker.problem(change, translated);
             if (reason != null) {
                 rejected.add(new RejectedChange(change, reason));
-                results.add(new Result(change, new ArrayList<>(), reason, !translated.isEmpty()));
+                results.add(new Result(change, line, new ArrayList<>(), reason, !translated.isEmpty()));
             } else {
-                results.add(new Result(change, tracker.effective(translated), null, !translated.isEmpty()));
+                results.add(new Result(change, line, tracker.effective(translated), null, !translated.isEmpty()));
             }
         }
-        return new KgclChangeset(errors, changes, results, rejected, new TreeSet<>(), prefixManager);
+        return new KgclChangeset(errors, changes, lines, results, rejected, new TreeSet<>(), prefixManager);
+    }
+
+    /**
+     * Stops a preview whose thread was interrupted (Cancel in the review view). A preview of a
+     * long list runs in the background; nothing has been applied, so stopping is safe.
+     */
+    static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) {
+            throw new CancellationException("KGCL preview cancelled");
+        }
+    }
+
+    /** The same axiom changes, made against the ontology itself rather than its indexed view. */
+    private static List<OWLOntologyChange> against(OWLOntology ontology, List<OWLOntologyChange> changes) {
+        List<OWLOntologyChange> result = new ArrayList<>();
+        for (OWLOntologyChange change : changes) {
+            if (change.isAddAxiom()) {
+                result.add(new AddAxiom(ontology, change.getAxiom()));
+            } else if (change.isRemoveAxiom()) {
+                result.add(new RemoveAxiom(ontology, change.getAxiom()));
+            } else {
+                // KGCL-Java makes axiom changes only.
+                throw new IllegalStateException("Unexpected change from KGCL-Java: " + change);
+            }
+        }
+        return result;
     }
 
     /**
@@ -260,12 +311,15 @@ public final class KgclChangeset {
     /** What one KGCL change does. */
     public static final class Result {
         private final Change change;
+        private final int line;
         private final List<OWLOntologyChange> owlChanges;
         private final String rejection;
         private final boolean translated;
 
-        private Result(Change change, List<OWLOntologyChange> owlChanges, String rejection, boolean translated) {
+        private Result(Change change, int line, List<OWLOntologyChange> owlChanges, String rejection,
+                       boolean translated) {
             this.change = change;
+            this.line = line;
             this.owlChanges = Collections.unmodifiableList(owlChanges);
             this.rejection = rejection;
             this.translated = translated;
@@ -273,6 +327,11 @@ public final class KgclChangeset {
 
         public Change getChange() {
             return change;
+        }
+
+        /** The 1-based line of the KGCL text that the change is on. */
+        public int getLine() {
+            return line;
         }
 
         /** The OWL changes that actually change the ontology. */
@@ -330,7 +389,15 @@ public final class KgclChangeset {
         return changes;
     }
 
-    /** One result per KGCL change, in input order. Empty when there are syntax errors or AUTOIDs. */
+    /** The 1-based line of the KGCL text that the change at this index of {@link #getChanges()} is on. */
+    int getLine(int changeIndex) {
+        return lines.get(changeIndex);
+    }
+
+    /**
+     * One result per KGCL change that was read, in input order, also when other lines have syntax
+     * errors. Empty when there are AUTOIDs.
+     */
     public List<Result> getResults() {
         return results;
     }

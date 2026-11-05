@@ -1,0 +1,657 @@
+package edu.stanford.protege.kgcl;
+
+import org.incenp.obofoundry.kgcl.model.Change;
+import org.protege.editor.core.ui.util.UIUtil;
+import org.protege.editor.owl.model.OWLModelManager;
+import org.protege.editor.owl.ui.view.AbstractOWLViewComponent;
+import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLEntity;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import javax.swing.BorderFactory;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComboBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JProgressBar;
+import javax.swing.JScrollPane;
+import javax.swing.JSplitPane;
+import javax.swing.JTable;
+import javax.swing.KeyStroke;
+import javax.swing.AbstractAction;
+import javax.swing.Action;
+import javax.swing.JTextField;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.SwingWorker;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
+import javax.swing.table.TableColumn;
+import javax.swing.table.TableCellRenderer;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.Frame;
+import java.awt.Toolkit;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.event.ActionEvent;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.io.File;
+import java.io.IOException;
+import java.text.NumberFormat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
+import java.util.concurrent.ExecutionException;
+
+/**
+ * KGCL Review: opens a change list and shows what each line would do to the active ontology,
+ * without applying anything until Apply all. The preview runs in the background.
+ *
+ * Nothing in the toolbar changes size: its three rows have fixed heights, the counts, the source
+ * name, the search field and the grouping fixed widths, and the progress bar, Re-check and an empty
+ * space share one slot.
+ *
+ * The list can be sorted by a click on a column header, filtered by status with the counts' check
+ * boxes, searched, and grouped; a click on a group header collapses or expands the group.
+ *
+ * Previous and Next (or Alt+Up and Alt+Down) step through the lines shown. With Follow in hierarchy
+ * on, Protégé selects the entity of the line under review, after a short pause, so the class
+ * hierarchy and the views that follow the selection show it as it is now.
+ */
+public class KgclReviewView extends AbstractOWLViewComponent implements KgclReview {
+
+    private static final Logger logger = LoggerFactory.getLogger(KgclReviewView.class);
+    private static final String IDLE = "idle";
+    private static final String WORKING = "working";
+    private static final String OUT_OF_DATE = "outOfDate";
+
+    private static final String[] GROUPINGS = {"None", "Type", "Status", "Entity"};
+
+    private final ReviewTableModel model = new ReviewTableModel();
+    private final TableCellRenderer groupHeader = new ReviewRenderers.GroupHeaderRenderer();
+    private final JTable table = new JTable(model) {
+        @Override
+        public TableCellRenderer getCellRenderer(int row, int column) {
+            return model.isGroupHeader(row) ? groupHeader : super.getCellRenderer(row, column);
+        }
+    };
+    private ChangeDetailPanel detail;
+    private final JLabel source = new JLabel("No change list");
+    private final JLabel message = new JLabel(" ");
+    // Each status's count, and whether its lines are shown.
+    private final Map<ReviewItem.Status, JCheckBox> counts = new EnumMap<>(ReviewItem.Status.class);
+    private final JTextField search = new JTextField();
+    private final JComboBox<String> groupBy = new JComboBox<>(GROUPINGS);
+    private final JLabel position = new JLabel();
+    private final JCheckBox followInHierarchy = new JCheckBox("Follow in hierarchy", true);
+    private final SelectionFollower follower = new SelectionFollower(this::select);
+    private final CardLayout slotCards = new CardLayout();
+    private final JPanel slot = new JPanel(slotCards);
+    private final JButton applyAll = new JButton("Apply all");
+    private final NumberFormat numbers = NumberFormat.getIntegerInstance();
+    private final Runnable onOutOfDate = () -> SwingUtilities.invokeLater(this::showOutOfDate);
+    // For other code (KgclReview): its listeners, its toolbar actions, and the data it attaches.
+    private final List<Consumer<ReviewItem>> selectionListeners = new CopyOnWriteArrayList<>();
+    private final List<Consumer<ReviewSession>> sessionListeners = new CopyOnWriteArrayList<>();
+    private final JPanel extraActions = row();
+    private final Consumer<ReviewItem> onData = this::dataChanged;
+    private final DescriptionCache descriptions = new DescriptionCache();
+
+    // The text and source of the list being checked or on show, kept for Re-check.
+    private String text;
+    private String sourceName;
+    // Those of the list on show, to go back to when a check is cancelled.
+    private String shownText;
+    private String shownSource;
+    private SwingWorker<ReviewSession, Void> worker;
+    // The running preview's session, to close if it is cancelled after all.
+    private SessionHandoff handoff;
+
+    @Override
+    protected void initialiseOWLView() {
+        setLayout(new BorderLayout());
+        add(toolbar(), BorderLayout.NORTH);
+
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setFillsViewportHeight(true);
+        // A group header is drawn across its row, so no line or gap between the cells.
+        table.setShowVerticalLines(false);
+        table.setIntercellSpacing(new Dimension(0, table.getIntercellSpacing().height));
+        table.setRowSorter(new ReviewRowSorter(model, this::rearrange));
+        // "n of N" changes with the rows (filter, search, collapse) as well as with the selection.
+        model.addTableModelListener(e -> showPosition());
+        configureColumns();
+        table.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                int row = table.rowAtPoint(e.getPoint());
+                if (row >= 0 && model.isGroupHeader(row)) {
+                    // The header stays where it is; only the rows below it come or go.
+                    model.toggleCollapsed(row);
+                    table.setRowSelectionInterval(row, row);
+                }
+            }
+        });
+        table.getSelectionModel().addListSelectionListener(e -> {
+            if (!e.getValueIsAdjusting()) {
+                showDetail();
+            }
+        });
+        detail = new ChangeDetailPanel(new ChangeDetailHtml(this::name, getOWLModelManager()::getRendering),
+                                       table.getFont(), this::select);
+
+        // The scroll bar is always there, so the columns do not shift when a long list arrives.
+        JScrollPane list = new JScrollPane(table, JScrollPane.VERTICAL_SCROLLBAR_ALWAYS,
+                                           JScrollPane.HORIZONTAL_SCROLLBAR_NEVER);
+        JSplitPane split = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT, list, detail);
+        split.setResizeWeight(0.6);
+        add(split, BorderLayout.CENTER);
+        showCounts(null);
+        showPosition();
+        KgclReviews.opened(getOWLEditorKit(), this);
+    }
+
+    /**
+     * Gives each column its renderer, and a fixed width when it has a width sample; the others
+     * share the rest. Needed again whenever a column is added, since the table then makes new ones.
+     */
+    private void configureColumns() {
+        List<ReviewColumn> columns = model.getColumns();
+        for (int i = 0; i < columns.size(); i++) {
+            ReviewColumn column = columns.get(i);
+            TableColumn tableColumn = table.getColumnModel().getColumn(i);
+            if (column.getWidthSample() != null) {
+                int width = table.getFontMetrics(table.getFont()).stringWidth(column.getWidthSample()) + 12;
+                tableColumn.setMinWidth(width);
+                tableColumn.setMaxWidth(width);
+            }
+            if (column.getRenderer() != null) {
+                tableColumn.setCellRenderer(column.getRenderer());
+            }
+        }
+    }
+
+    private JComponent toolbar() {
+        JButton open = new JButton("Open…");
+        JButton paste = new JButton("Paste");
+        JButton edit = new JButton("Edit…");
+        open.addActionListener(e -> open());
+        paste.addActionListener(e -> paste());
+        edit.addActionListener(e -> edit());
+        applyAll.addActionListener(e -> applyAll());
+        applyAll.setEnabled(false);
+
+        JProgressBar progress = new JProgressBar();
+        progress.setIndeterminate(true);
+        JButton cancel = new JButton("Cancel");
+        cancel.addActionListener(e -> cancel());
+        JButton recheck = new JButton("Re-check");
+        recheck.addActionListener(e -> recheck());
+        slot.add(new JPanel(), IDLE);
+        slot.add(row(progress, cancel), WORKING);
+        slot.add(row(new JLabel("The ontology changed. "), recheck), OUT_OF_DATE);
+        fixWidth(slot, slot.getPreferredSize().width);
+
+        fixWidth(source, 180);
+        // Three rows, so the view fits beside the class hierarchy: actions, counts and messages, then
+        // search and grouping.
+        JPanel actions = row(open, paste, edit, Box.createHorizontalStrut(8), source, Box.createHorizontalStrut(8),
+                             slot, applyAll, extraActions, Box.createHorizontalGlue());
+        JPanel status = row();
+        for (ReviewItem.Status st : ReviewItem.Status.values()) {
+            // Sized for the largest count, so nothing shifts as numbers change. Unticked hides the status's lines.
+            JCheckBox count = new JCheckBox(countLabel(st, 888_888), true);
+            fixWidth(count, count.getPreferredSize().width + 12);
+            count.addActionListener(e -> rearrange(() -> model.showStatuses(shownStatuses())));
+            counts.put(st, count);
+            status.add(count);
+        }
+        status.add(message);
+        status.add(Box.createHorizontalGlue());
+        JPanel bar = new JPanel();
+        bar.setLayout(new BoxLayout(bar, BoxLayout.Y_AXIS));
+        bar.setBorder(BorderFactory.createEmptyBorder(2, 4, 4, 4));
+        bar.add(fixHeight(actions));
+        bar.add(fixHeight(status));
+        bar.add(fixHeight(arrange()));
+        return bar;
+    }
+
+    private JPanel arrange() {
+        fixWidth(search, 220);
+        search.setToolTipText("Lines whose KGCL, or whose entities' names, IRIs or IDs, contain every word");
+        search.getDocument().addDocumentListener(new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                searched();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                searched();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                searched();
+            }
+        });
+        fixWidth(groupBy, groupBy.getPreferredSize().width);
+        groupBy.addActionListener(e -> rearrange(
+                () -> model.groupBy(ReviewTableModel.Grouping.values()[groupBy.getSelectedIndex()])));
+        JButton previous = new JButton("Previous");
+        JButton next = new JButton("Next");
+        previous.setToolTipText("The line above (Alt+Up)");
+        next.setToolTipText("The line below (Alt+Down)");
+        previous.addActionListener(e -> step(-1));
+        next.addActionListener(e -> step(1));
+        bindKey("UP", "kgclPrevious", () -> step(-1));
+        bindKey("DOWN", "kgclNext", () -> step(1));
+        // Sized for the largest numbers, so the row does not shift as they change.
+        position.setText("888,888 of 888,888");
+        fixWidth(position, position.getPreferredSize().width + 8);
+        position.setHorizontalAlignment(JLabel.CENTER);
+        followInHierarchy.setToolTipText("Select the entity of the line under review in Protégé");
+        followInHierarchy.addActionListener(e -> {
+            follower.setOn(followInHierarchy.isSelected());
+            if (followInHierarchy.isSelected()) {
+                followSelected();
+            }
+        });
+        return row(new JLabel("Search "), search, Box.createHorizontalStrut(12), new JLabel("Group by "), groupBy,
+                   Box.createHorizontalStrut(12), previous, position, next, Box.createHorizontalStrut(8),
+                   followInHierarchy, Box.createHorizontalGlue());
+    }
+
+    /** Binds Alt (Option) with a key; on macOS, Java reports Option as Alt and AltGraph, so both. */
+    private void bindKey(String key, String name, Runnable action) {
+        AbstractAction run = new AbstractAction() {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                action.run();
+            }
+        };
+        // On the table too, whose own key bindings come before the view's while it has the focus.
+        for (JComponent c : new JComponent[]{this, table}) {
+            for (String modifiers : new String[]{"alt ", "alt altGraph "}) {
+                c.getInputMap(WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(KeyStroke.getKeyStroke(modifiers + key), name);
+            }
+            c.getActionMap().put(name, run);
+        }
+    }
+
+    /** Selects the next (or, with -1, the previous) line shown, skipping group headers. */
+    private void step(int direction) {
+        int row = model.stepFrom(table.getSelectedRow(), direction);
+        if (row >= 0) {
+            table.setRowSelectionInterval(row, row);
+            table.scrollRectToVisible(table.getCellRect(row, 0, true));
+        }
+    }
+
+    private void showPosition() {
+        int row = table.getSelectedRow();
+        int number = row < 0 || row >= model.getRowCount() ? 0 : model.itemNumber(row);
+        position.setText((number == 0 ? "\u2013" : numbers.format(number)) + " of "
+                         + numbers.format(model.getItemCount()));
+    }
+
+    private void followSelected() {
+        int row = table.getSelectedRow();
+        ReviewItem item = row < 0 ? null : model.getItem(row);
+        follower.follow(item == null ? null : item.getFollow());
+    }
+
+    private void searched() {
+        rearrange(() -> model.search(search.getText()));
+    }
+
+    private List<ReviewItem.Status> shownStatuses() {
+        List<ReviewItem.Status> shown = new ArrayList<>();
+        counts.forEach((status, box) -> {
+            if (box.isSelected()) {
+                shown.add(status);
+            }
+        });
+        return shown;
+    }
+
+    /** Re-sorts, filters or groups the list, keeping the selected line selected while it is shown. */
+    private void rearrange(Runnable change) {
+        int row = table.getSelectedRow();
+        ReviewItem selected = row < 0 ? null : model.getItem(row);
+        change.run();
+        int now = selected == null ? -1 : model.rowOf(selected);
+        if (now >= 0) {
+            table.setRowSelectionInterval(now, now);
+            table.scrollRectToVisible(table.getCellRect(now, 0, true));
+        }
+    }
+
+    /** Keeps a row at its preferred height, whatever it shows later. */
+    private static JPanel fixHeight(JPanel row) {
+        int height = row.getPreferredSize().height;
+        row.setMinimumSize(new Dimension(0, height));
+        row.setPreferredSize(new Dimension(row.getPreferredSize().width, height));
+        row.setMaximumSize(new Dimension(Integer.MAX_VALUE, height));
+        row.setAlignmentX(LEFT_ALIGNMENT);
+        return row;
+    }
+
+    private static JPanel row(Component... components) {
+        JPanel row = new JPanel();
+        row.setLayout(new BoxLayout(row, BoxLayout.X_AXIS));
+        for (Component c : components) {
+            row.add(c);
+        }
+        return row;
+    }
+
+    private static void fixWidth(JComponent c, int width) {
+        Dimension size = new Dimension(width, c.getPreferredSize().height);
+        c.setPreferredSize(size);
+        c.setMinimumSize(size);
+        c.setMaximumSize(size);
+    }
+
+    private void open() {
+        // Protégé's chooser: the native one on macOS, and Protégé's last folder.
+        File file = UIUtil.openFile(this, "Open KGCL", "KGCL", Collections.emptySet());
+        if (file == null) {
+            return;
+        }
+        try {
+            start(KgclFiles.read(file.toPath()), file.getName());
+        } catch (IOException e) {
+            setMessage("Cannot read " + file.getName() + ": " + e.getMessage());
+        }
+    }
+
+    private void paste() {
+        try {
+            Object pasted = Toolkit.getDefaultToolkit().getSystemClipboard().getData(DataFlavor.stringFlavor);
+            start((String) pasted, "Pasted text");
+        } catch (Exception e) {
+            setMessage("The clipboard holds no text.");
+        }
+    }
+
+    /** Opens the list on show in the Apply KGCL dialog, to change, save, and bring back with Review…. */
+    private void edit() {
+        Frame owner = (Frame) SwingUtilities.getAncestorOfClass(Frame.class, this);
+        new ApplyKgclDialog(owner, getOWLEditorKit(), shownText == null ? "" : shownText).setVisible(true);
+    }
+
+    private void recheck() {
+        if (text != null) {
+            start(text, sourceName);
+        }
+    }
+
+    /** Previews a list in the background; the current one stays on show until it is done. */
+    private void start(String kgcl, String name) {
+        cancel();
+        text = kgcl;
+        sourceName = name;
+        setSource(name);
+        setMessage("Checking…");
+        applyAll.setEnabled(false);
+        slotCards.show(slot, WORKING);
+        OWLModelManager modelManager = getOWLModelManager();
+        SessionHandoff startedHandoff = new SessionHandoff();
+        SwingWorker<ReviewSession, Void> started = new SwingWorker<ReviewSession, Void>() {
+            @Override
+            protected ReviewSession doInBackground() {
+                // As in the Apply dialog, Protégé's current reasoner; only deepen and shallow use it.
+                ReviewSession built = ReviewSession.open(kgcl, modelManager.getActiveOntology(),
+                                                         modelManager.getReasoner());
+                startedHandoff.built(built);
+                return built;
+            }
+
+            @Override
+            protected void done() {
+                if (worker == this) {
+                    worker = null;
+                    finished(this);
+                }
+            }
+        };
+        worker = started;
+        handoff = startedHandoff;
+        started.execute();
+    }
+
+    private void finished(SwingWorker<ReviewSession, Void> done) {
+        ReviewSession session;
+        try {
+            session = done.get();
+        } catch (CancellationException | InterruptedException e) {
+            slotCards.show(slot, IDLE);
+            setMessage("Cancelled.");
+            return;
+        } catch (ExecutionException e) {
+            Throwable cause = e.getCause();
+            slotCards.show(slot, IDLE);
+            if (cause instanceof CancellationException) {
+                setMessage("Cancelled.");
+            } else {
+                logger.error("KGCL preview failed", cause);
+                // Most likely the ontology was edited while it was read.
+                setMessage("The check failed (" + cause + "). Try Re-check.");
+                slotCards.show(slot, OUT_OF_DATE);
+            }
+            return;
+        }
+        show(session);
+    }
+
+    private void show(ReviewSession session) {
+        ReviewSession old = model.getSession();
+        if (old != null) {
+            old.removeDataListener(onData);
+            old.close();
+        }
+        descriptions.clear();
+        model.setSession(session, this::name);
+        session.addDataListener(onData);
+        shownText = text;
+        shownSource = sourceName;
+        session.addOutOfDateListener(onOutOfDate);
+        showCounts(session);
+        detail.clear();
+        int errors = session.getCount(ReviewItem.Status.SYNTAX_ERROR);
+        setMessage(numbers.format(session.getItems().size()) + " lines checked. "
+                   + (errors > 0 ? "Fix the syntax errors to apply." : "Nothing is applied yet."));
+        if (session.isOutOfDate()) {
+            showOutOfDate();
+        } else {
+            slotCards.show(slot, IDLE);
+            applyAll.setEnabled(canApplyAll(session));
+        }
+        sessionListeners.forEach(listener -> listener.accept(session));
+    }
+
+    /** An entity's name as the user has chosen to see names (label, ID, ...). */
+    private String name(IRI iri) {
+        OWLModelManager modelManager = getOWLModelManager();
+        for (OWLEntity entity : modelManager.getOWLEntityFinder().getEntities(iri)) {
+            return modelManager.getRendering(entity);
+        }
+        return modelManager.getRendering(iri);
+    }
+
+    private void showOutOfDate() {
+        if (worker == null && model.getSession() != null && model.getSession().isOutOfDate()) {
+            slotCards.show(slot, OUT_OF_DATE);
+            applyAll.setEnabled(false);
+        }
+    }
+
+    private void cancel() {
+        if (worker != null) {
+            SwingWorker<ReviewSession, Void> running = worker;
+            worker = null;
+            // A preview past its last check for interruption still finishes; its session is closed then.
+            handoff.abandon();
+            running.cancel(true);
+            // Back to the list on show, if any.
+            text = shownText;
+            sourceName = shownSource;
+            setSource(shownSource == null ? "No change list" : shownSource);
+            slotCards.show(slot, IDLE);
+            setMessage("Cancelled.");
+            applyAll.setEnabled(canApplyAll(model.getSession()));
+            showOutOfDate();
+        }
+    }
+
+    /** Whether Apply all is on for a list on show: one is shown, it is up to date, and it has no syntax errors. */
+    static boolean canApplyAll(ReviewSession session) {
+        return session != null && !session.isOutOfDate() && session.getChangeset().canApply();
+    }
+
+    private void applyAll() {
+        ReviewSession session = model.getSession();
+        if (session == null || session.isOutOfDate()) {
+            return;
+        }
+        applyAll.setEnabled(false);
+        try {
+            setMessage(KgclApplier.apply(getOWLModelManager(), session.getChangeset()));
+        } catch (RuntimeException e) {
+            logger.error("Applying KGCL changes failed", e);
+            setMessage(ChangesetReport.applyFailed(e));
+        }
+    }
+
+    private void showDetail() {
+        int row = table.getSelectedRow();
+        ReviewItem item = row < 0 ? null : model.getItem(table.convertRowIndexToModel(row));
+        showPosition();
+        followSelected();
+        if (item == null) {
+            // Nothing selected, or a group header.
+            detail.clear();
+        } else {
+            ReviewSession session = model.getSession();
+            detail.show(descriptions.get(item, i -> ChangeDescriber.describe(i, session.getOntology(), this::name)));
+        }
+        selectionListeners.forEach(listener -> listener.accept(item));
+    }
+
+    // Other code changed an item's data: redraw its row, and the added detail sections if it is on show.
+    private void dataChanged(ReviewItem item) {
+        int row = model.rowOf(item);
+        if (row >= 0) {
+            model.fireTableRowsUpdated(row, row);
+        }
+        if (item == getSelectedItem()) {
+            detail.refreshSections();
+        }
+    }
+
+    // KgclReview: what other code (accept/reject, the chat panel) can do with this view.
+
+    @Override
+    public void open(String kgcl, String sourceName) {
+        start(kgcl, sourceName);
+    }
+
+    @Override
+    public void open(List<Change> changes, String sourceName) {
+        start(ReviewSession.textOf(changes, getOWLModelManager().getActiveOntology()), sourceName);
+    }
+
+    @Override
+    public ReviewSession getSession() {
+        return model.getSession();
+    }
+
+    @Override
+    public ReviewItem getSelectedItem() {
+        int row = table.getSelectedRow();
+        return row < 0 || row >= model.getRowCount() ? null : model.getItem(row);
+    }
+
+    @Override
+    public void addSelectionListener(Consumer<ReviewItem> listener) {
+        selectionListeners.add(listener);
+    }
+
+    @Override
+    public void addSessionListener(Consumer<ReviewSession> listener) {
+        sessionListeners.add(listener);
+    }
+
+    @Override
+    public void addColumn(ReviewColumn column) {
+        model.addColumn(column);
+        configureColumns();
+    }
+
+    @Override
+    public void addDetailSection(ReviewDetailSection section) {
+        detail.addSection(section);
+    }
+
+    @Override
+    public void addToolbarAction(Action action) {
+        extraActions.add(new JButton(action));
+        extraActions.revalidate();
+    }
+
+    /** Selects an entity in Protégé, as a click on it in any other view does. */
+    private void select(IRI iri) {
+        for (OWLEntity entity : getOWLModelManager().getOWLEntityFinder().getEntities(iri)) {
+            getOWLWorkspace().getOWLSelectionModel().setSelectedEntity(entity);
+            return;
+        }
+        setMessage(name(iri) + " is not in the ontology yet.");
+    }
+
+    private void showCounts(ReviewSession session) {
+        counts.forEach((status, box) -> box.setText(
+                countLabel(status, session == null ? 0 : session.getCount(status))));
+    }
+
+    /** A status check box's text, for example "will apply (4)", as in the group headers. */
+    static String countLabel(ReviewItem.Status status, int count) {
+        return status + " (" + NumberFormat.getIntegerInstance().format(count) + ")";
+    }
+
+    private void setSource(String name) {
+        source.setText(name);
+        source.setToolTipText(name);
+    }
+
+    /** One line; a long message is cut off, with the whole text as a tooltip. */
+    private void setMessage(String text) {
+        message.setText(text);
+        message.setToolTipText(text);
+    }
+
+    @Override
+    protected void disposeOWLView() {
+        KgclReviews.closed(getOWLEditorKit(), this);
+        follower.setOn(false);
+        cancel();
+        ReviewSession session = model.getSession();
+        if (session != null) {
+            session.close();
+        }
+    }
+}

@@ -6,10 +6,13 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -103,7 +106,25 @@ class BundleManifestIT {
             pluginXml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
 
-        assertTrue(pluginXml.contains("edu.stanford.protege.kgcl.ApplyKgclAction"));
-        assertNotNull(jar.getEntry("edu/stanford/protege/kgcl/ApplyKgclAction.class"));
+        // Protégé loads each class through this bundle, so each must be in it (or in an imported package).
+        Matcher classes = Pattern.compile("<class value=\"([^\"]+)\"").matcher(pluginXml);
+        List<String> named = new ArrayList<>();
+        while (classes.find()) {
+            named.add(classes.group(1));
+        }
+        assertEquals(List.of("edu.stanford.protege.kgcl.ApplyKgclAction", "edu.stanford.protege.kgcl.KgclReviewView",
+                             "edu.stanford.protege.kgcl.KgclReviewTab"), named);
+        for (String name : named) {
+            assertNotNull(jar.getEntry(name.replace('.', '/') + ".class"), name);
+        }
+        assertNotNull(jar.getEntry("viewconfig-kgclreviewtab.xml"));
+    }
+
+    @Test
+    void importsWhatTheViewAndTabExtend() {
+        List<String> imports = entries("Import-Package");
+
+        assertTrue(imports.stream().anyMatch(i -> i.startsWith("org.protege.editor.owl.ui;")), imports.toString());
+        assertTrue(imports.stream().anyMatch(i -> i.startsWith("org.protege.editor.owl.ui.view;")), imports.toString());
     }
 }
