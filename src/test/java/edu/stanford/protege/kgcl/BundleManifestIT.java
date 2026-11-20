@@ -90,6 +90,11 @@ class BundleManifestIT {
     }
 
     @Test
+    void importsTheToolRegistrysApiForProposeKgcl() {
+        assertTrue(entries("Import-Package").stream().anyMatch(i -> i.startsWith("org.protege.ai.api;")));
+    }
+
+    @Test
     void importsNoJavaPackages() {
         assertTrue(entries("Import-Package").stream().noneMatch(i -> i.startsWith("java.")));
     }
@@ -114,7 +119,8 @@ class BundleManifestIT {
             named.add(classes.group(1));
         }
         assertEquals(List.of("edu.stanford.protege.kgcl.ApplyKgclAction", "edu.stanford.protege.kgcl.KgclReviewView",
-                             "edu.stanford.protege.kgcl.KgclReviewTab"), named);
+                             "edu.stanford.protege.kgcl.KgclReviewTab", "edu.stanford.protege.kgcl.ProposeKgclToolFactory"),
+                     named);
         for (String name : named) {
             assertNotNull(jar.getEntry(name.replace('.', '/') + ".class"), name);
         }

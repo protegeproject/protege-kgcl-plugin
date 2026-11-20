@@ -26,4 +26,9 @@
         <index value="Z"/>
         <defaultViewConfigFileName value="viewconfig-kgclreviewtab.xml"/>
     </extension>
+
+    <!-- A tool for agents (Protégé's tool registry): propose KGCL; checked, then opened for review. -->
+    <extension id="ProposeKgcl" point="org.protege.ai.core.AgentTool">
+        <class value="edu.stanford.protege.kgcl.ProposeKgclToolFactory"/>
+    </extension>
 </plugin>
