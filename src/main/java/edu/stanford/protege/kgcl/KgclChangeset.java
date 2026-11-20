@@ -254,8 +254,16 @@ public final class KgclChangeset {
                     return true;
                 }
             }
-            return addedEntities.stream().anyMatch(e -> e.getIRI().equals(iri))
-                   || ontology.getEntitiesInSignature(iri, Imports.INCLUDED).stream().anyMatch(this::known);
+            if (addedEntities.stream().anyMatch(e -> e.getIRI().equals(iri))) {
+                return true;
+            }
+            // Indexed lookups only (see EntityKinds).
+            for (OWLEntity entity : EntityKinds.of(iri, ontology.getOWLOntologyManager().getOWLDataFactory())) {
+                if (ontology.containsEntityInSignature(entity, Imports.INCLUDED) && known(entity)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /**
@@ -367,10 +375,10 @@ public final class KgclChangeset {
     static PrefixManager prefixesOf(OWLOntology ontology) {
         DefaultPrefixManager prefixManager = new DefaultPrefixManager();
         OWLDocumentFormat format = ontology.getOWLOntologyManager().getOntologyFormat(ontology);
-        if (format != null && format.isPrefixOWLOntologyFormat()) {
+        if (format != null && format.isPrefixOWLDocumentFormat()) {
             // KGCL has no empty prefix (a CURIE needs a name before the colon), so ":" is left out;
             // otherwise changes would be written as ":Pizza", which cannot be read back.
-            format.asPrefixOWLOntologyFormat().getPrefixName2PrefixMap().forEach((name, namespace) -> {
+            format.asPrefixOWLDocumentFormat().getPrefixName2PrefixMap().forEach((name, namespace) -> {
                 if (!name.equals(":")) {
                     prefixManager.setPrefix(name, namespace);
                 }

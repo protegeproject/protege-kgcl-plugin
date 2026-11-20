@@ -80,11 +80,12 @@ class BundleManifestIT {
     }
 
     @Test
-    void requiresProtegeFiveAndOwlApiFour() {
+    void requiresProtegeSixAndOwlApiFive() {
         List<String> imports = entries("Import-Package");
 
-        assertTrue(imports.contains("org.semanticweb.owlapi.model;version=\"[4.5,5)\""), imports.toString());
-        assertTrue(imports.contains("org.protege.editor.owl.model;version=\"[5.6,6)\""), imports.toString());
+        assertTrue(imports.stream().anyMatch(i -> i.startsWith("org.semanticweb.owlapi.model;version=\"[5.")),
+                   imports.toString());
+        assertTrue(imports.contains("org.protege.editor.owl.model;version=\"[6.0,7)\""), imports.toString());
         assertTrue(imports.stream().anyMatch(i -> i.startsWith("org.slf4j;")), imports.toString());
     }
 

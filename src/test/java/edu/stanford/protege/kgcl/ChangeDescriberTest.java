@@ -105,12 +105,12 @@ class ChangeDescriberTest {
     }
 
     @Test
-    void aDeleteWarnsAboutSubclassesAndWhatStillPointsToIt() {
+    void aDeleteWarnsAboutSubclassesAndTheAnnotationsItRemovesToo() {
         pizza.manager.addAxiom(pizza.ontology, pizza.factory.getOWLAnnotationAssertionAxiom(
                 pizza.factory.getRDFSSeeAlso(), IRI.create(Pizza.NS + "Margherita"), IRI.create(Pizza.NS + "NamedPizza")));
 
         assertEquals(List.of("2 subclasses would lose this parent.",
-                             "1 annotation elsewhere would still point to NamedPizza."),
+                             "1 annotation elsewhere that points to NamedPizza would be removed too."),
                      describe("delete pizza:NamedPizza").getWarnings());
     }
 

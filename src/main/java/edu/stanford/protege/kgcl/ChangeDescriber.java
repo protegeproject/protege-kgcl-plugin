@@ -59,10 +59,10 @@ import org.incenp.obofoundry.kgcl.model.SynonymPredicateChange;
 import org.incenp.obofoundry.kgcl.model.SynonymReplacement;
 import org.incenp.obofoundry.kgcl.model.TextDefinitionReplacement;
 import org.incenp.obofoundry.kgcl.model.Transaction;
-import org.semanticweb.owlapi.model.AxiomType;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
 import org.semanticweb.owlapi.model.OWLAxiom;
+import org.semanticweb.owlapi.model.OWLClass;
 import org.semanticweb.owlapi.model.OWLDeclarationAxiom;
 import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLLiteral;
@@ -275,24 +275,25 @@ final class ChangeDescriber implements IChangeVisitor<ChangeDescription> {
     private ChangeDescription deletion() {
         int subclasses = 0;
         int pointers = 0;
+        OWLClass asClass = ontology.getOWLOntologyManager().getOWLDataFactory().getOWLClass(subject);
         for (OWLOntology o : full ? ontology.getImportsClosure() : Set.<OWLOntology>of()) {
-            for (OWLEntity entity : o.getEntitiesInSignature(subject)) {
-                if (entity.isOWLClass()) {
-                    subclasses += o.getSubClassAxiomsForSuperClass(entity.asOWLClass()).size();
-                }
-            }
-            // OWL API does not count these as referencing the entity, so the delete keeps them.
-            for (OWLAnnotationAssertionAxiom a : o.getAxioms(AxiomType.ANNOTATION_ASSERTION)) {
-                if (subject.equals(a.getValue())) {
-                    pointers++;
-                }
+            subclasses += o.getSubClassAxiomsForSuperClass(asClass).size();
+        }
+        // OWL API 5 counts an annotation whose value is the entity as referencing it, so the delete
+        // removes "X seeAlso <deleted>" too. Counted from the delete's own axioms: no ontology scan.
+        for (OWLAxiom axiom : full ? item.getRemovedAxioms() : List.<OWLAxiom>of()) {
+            if (axiom instanceof OWLAnnotationAssertionAxiom
+                && subject.equals(((OWLAnnotationAssertionAxiom) axiom).getValue())
+                && !subject.equals(((OWLAnnotationAssertionAxiom) axiom).getSubject())) {
+                pointers++;
             }
         }
         if (subclasses > 0) {
             warnings.add(count(subclasses, "subclass") + " would lose this parent.");
         }
         if (pointers > 0) {
-            warnings.add(count(pointers, "annotation") + " elsewhere would still point to " + name(subject) + ".");
+            warnings.add(count(pointers, "annotation") + " elsewhere that " + (pointers == 1 ? "points" : "point")
+                         + " to " + name(subject) + " would be removed too.");
         }
         return described("delete " + name(subject) + " (" + count(item.getRemovedAxioms().size(), "axiom") + ")");
     }

@@ -4,8 +4,10 @@ import org.semanticweb.owlapi.model.ClassExpressionType;
 import org.semanticweb.owlapi.model.IRI;
 import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
 import org.semanticweb.owlapi.model.OWLAxiom;
+import org.semanticweb.owlapi.model.OWLClass;
 import org.semanticweb.owlapi.model.OWLClassExpression;
 import org.semanticweb.owlapi.model.OWLDeclarationAxiom;
+import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLObject;
 import org.semanticweb.owlapi.model.OWLObjectSomeValuesFrom;
 import org.semanticweb.owlapi.model.OWLOntology;
@@ -124,14 +126,15 @@ public final class EntityFacts {
 
     private static Set<OWLAxiom> aboutNow(IRI subject, OWLOntology ontology) {
         Set<OWLAxiom> about = new LinkedHashSet<>();
+        // Indexed lookups only (see EntityKinds): a kind the IRI is not used as gives no axioms.
+        List<OWLEntity> kinds = EntityKinds.of(subject, ontology.getOWLOntologyManager().getOWLDataFactory());
+        OWLClass asClass = kinds.get(0).asOWLClass();
         for (OWLOntology o : ontology.getImportsClosure()) {
             about.addAll(o.getAnnotationAssertionAxioms(subject));
-            o.getEntitiesInSignature(subject).forEach(entity -> {
+            for (OWLEntity entity : kinds) {
                 about.addAll(o.getDeclarationAxioms(entity));
-                if (entity.isOWLClass()) {
-                    about.addAll(o.getSubClassAxiomsForSubClass(entity.asOWLClass()));
-                }
-            });
+            }
+            about.addAll(o.getSubClassAxiomsForSubClass(asClass));
         }
         return about;
     }

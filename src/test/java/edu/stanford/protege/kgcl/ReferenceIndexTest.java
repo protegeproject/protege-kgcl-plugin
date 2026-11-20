@@ -3,6 +3,7 @@ package edu.stanford.protege.kgcl;
 import org.junit.jupiter.api.Test;
 import org.semanticweb.owlapi.model.AddImport;
 import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLAnnotation;
 import org.semanticweb.owlapi.model.OWLClass;
 import org.semanticweb.owlapi.model.OWLEntity;
 import org.semanticweb.owlapi.model.OWLOntology;
@@ -11,6 +12,7 @@ import org.semanticweb.owlapi.model.parameters.Imports;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -46,16 +48,29 @@ class ReferenceIndexTest {
     }
 
     @Test
-    void anIriUsedOnlyAsAnAnnotationValueIsNotCounted() {
-        // As in OWL API: "Margherita seeAlso American" is not an axiom that references American.
+    void anIriUsedAsAnAnnotationValueIsCounted() {
+        // As in OWL API 5: "Margherita seeAlso American" references American (OWL API 4 said no).
         pizza.manager.addAxiom(pizza.ontology, pizza.factory.getOWLAnnotationAssertionAxiom(
                 pizza.factory.getRDFSSeeAlso(), iri("Margherita"), iri("American")));
         pizza.manager.addAxiom(pizza.ontology, pizza.factory.getOWLAnnotationAssertionAxiom(
                 pizza.factory.getRDFSSeeAlso(), iri("Margherita"), iri("OnlyAValue")));
 
         assertSameAnswers(pizza.ontology, List.of(iri("Margherita"), iri("American"), iri("OnlyAValue")));
-        assertTrue(ReferenceIndex.wrap(pizza.ontology).getReferencingAxioms(iri("OnlyAValue"), Imports.INCLUDED)
-                                 .isEmpty());
+        assertEquals(1, ReferenceIndex.wrap(pizza.ontology).getReferencingAxioms(iri("OnlyAValue"), Imports.INCLUDED)
+                                      .size());
+    }
+
+    @Test
+    void anIriInsideAnAxiomsAnnotationIsCounted() {
+        // OWL API 5 also looks inside the annotations on an axiom, at any depth.
+        OWLAnnotation inner = pizza.factory.getOWLAnnotation(pizza.factory.getRDFSSeeAlso(), iri("Deeper"));
+        OWLAnnotation outer = pizza.factory.getOWLAnnotation(pizza.factory.getRDFSSeeAlso(), iri("InAnnotation"),
+                Set.of(inner));
+        pizza.manager.addAxiom(pizza.ontology, pizza.factory.getOWLSubClassOfAxiom(
+                pizza.factory.getOWLClass(iri("Margherita")), pizza.factory.getOWLClass(iri("NamedPizza")),
+                Set.of(outer)));
+
+        assertSameAnswers(pizza.ontology, List.of(iri("Margherita"), iri("InAnnotation"), iri("Deeper")));
     }
 
     @Test

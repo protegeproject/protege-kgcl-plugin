@@ -1,7 +1,9 @@
 package edu.stanford.protege.kgcl;
 
 import org.semanticweb.owlapi.model.IRI;
+import org.semanticweb.owlapi.model.OWLAnnotation;
 import org.semanticweb.owlapi.model.OWLAnnotationAssertionAxiom;
+import org.semanticweb.owlapi.model.OWLAnnotationValue;
 import org.semanticweb.owlapi.model.OWLAxiom;
 import org.semanticweb.owlapi.model.OWLLiteral;
 import org.semanticweb.owlapi.model.OWLOntology;
@@ -16,7 +18,7 @@ import java.util.Set;
 
 /**
  * Makes {@code getReferencingAxioms(IRI, Imports.INCLUDED)} fast. KGCL-Java asks it for every
- * delete and obsolete, and OWL API 4 answers it by going through every axiom in the ontology:
+ * delete and obsolete, and OWL API answers it by going through every axiom in the ontology:
  * about 40 ms on an ontology the size of GO (see musen-lab/protege#71). Here it is answered from
  * an index built once, with the same axioms OWL API would return.
  */
@@ -41,14 +43,14 @@ final class ReferenceIndex {
             axiom.getSignature().forEach(entity -> iris.add(entity.getIRI()));
             if (axiom instanceof OWLAnnotationAssertionAxiom) {
                 OWLAnnotationAssertionAxiom assertion = (OWLAnnotationAssertionAxiom) axiom;
-                // OWL API counts the subject, and a literal value's datatype, but not an IRI value.
+                // OWL API 5 counts the subject and the value: an IRI value, or a literal's datatype.
                 if (assertion.getSubject() instanceof IRI) {
                     iris.add((IRI) assertion.getSubject());
                 }
-                if (assertion.getValue() instanceof OWLLiteral) {
-                    iris.add(((OWLLiteral) assertion.getValue()).getDatatype().getIRI());
-                }
+                addValue(assertion.getValue(), iris);
             }
+            // ... and every IRI in the axiom's own annotations, at any depth.
+            axiom.getAnnotations().forEach(annotation -> addAnnotation(annotation, iris));
             iris.forEach(iri -> byIri.computeIfAbsent(iri, k -> new HashSet<>()).add(axiom));
         }
         return (OWLOntology) Proxy.newProxyInstance(
@@ -63,5 +65,19 @@ final class ReferenceIndex {
                         throw e.getCause();
                     }
                 });
+    }
+
+    private static void addAnnotation(OWLAnnotation annotation, Set<IRI> iris) {
+        iris.add(annotation.getProperty().getIRI());
+        addValue(annotation.getValue(), iris);
+        annotation.getAnnotations().forEach(nested -> addAnnotation(nested, iris));
+    }
+
+    private static void addValue(OWLAnnotationValue value, Set<IRI> iris) {
+        if (value instanceof IRI) {
+            iris.add((IRI) value);
+        } else if (value instanceof OWLLiteral) {
+            iris.add(((OWLLiteral) value).getDatatype().getIRI());
+        }
     }
 }

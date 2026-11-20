@@ -62,7 +62,8 @@ separately.
 
 ## Installing
 
-Requires Protégé 5.6 (OWL API 4) and Java 11 or later.
+Requires Protégé 6 (OWL API 5) and Java 17 or later. (The branch `feat/t6.4-review-session` is the
+Protégé 5.6 line, with OWL API 4, KGCL-Java 1.0.4 and Java 11.)
 
 ```bash
 mvn clean verify
@@ -147,9 +148,9 @@ written as KGCL text first), follow the selection, add columns (the view's own f
 detail sections and toolbar actions, and attach its own data to items. The bundle exports no package, so
 this is for code in this plugin.
 
-### Known issues in KGCL-Java 1.0.4
+### Known issues in KGCL-Java 1.0.4 and 1.1.0
 
-Pinned in `KgclCoreQuirksTest`, so that an upgrade that changes them is noticed:
+Pinned in `KgclCoreQuirksTest`, so that an upgrade that changes them is noticed (all still hold in 1.1.0):
 
 - `create edge` rejects a class from an imported ontology, and `owl:Thing`, as "not found in signature":
   KGCL-Java looks for an edge's classes in the ontology itself, not in its imports.
@@ -177,7 +178,7 @@ dependencies, one Jackson version), what it must not embed (the OWL API, slf4j a
 Protégé), and the package imports Protégé's OSGi container resolves. Tests use a small pizza ontology
 under `example.invalid`, like Protégé's own tests.
 
-The bundle embeds KGCL-Java 1.0.4 and its dependencies: LinkML-Java, Dicer, ANTLR 4 runtime, Jackson
+The bundle embeds KGCL-Java 1.1.0 and its dependencies: LinkML-Java, Dicer, ANTLR 4 runtime, Jackson
 and SnakeYAML.
 
 ## License
