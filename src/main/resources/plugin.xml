@@ -31,4 +31,11 @@
     <extension id="ProposeKgcl" point="org.protege.ai.core.AgentTool">
         <class value="edu.stanford.protege.kgcl.ProposeKgclToolFactory"/>
     </extension>
+    <!-- Open a KGCL file from disk in the Review tab: the recent ones and those next to the ontology. -->
+    <extension id="ListKgclFiles" point="org.protege.ai.core.AgentTool">
+        <class value="edu.stanford.protege.kgcl.ListKgclFilesToolFactory"/>
+    </extension>
+    <extension id="OpenKgclFile" point="org.protege.ai.core.AgentTool">
+        <class value="edu.stanford.protege.kgcl.OpenKgclFileToolFactory"/>
+    </extension>
 </plugin>

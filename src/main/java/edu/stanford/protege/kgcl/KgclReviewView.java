@@ -377,6 +377,7 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
         }
         try {
             start(KgclFiles.read(file.toPath()), file.getName());
+            KgclFileChoices.remember(file.toPath());   // offered to agents by list_kgcl_files
         } catch (IOException e) {
             setMessage("Cannot read " + file.getName() + ": " + e.getMessage());
         }
