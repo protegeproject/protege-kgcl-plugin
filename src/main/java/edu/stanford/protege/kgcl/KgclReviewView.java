@@ -305,8 +305,10 @@ public class KgclReviewView extends AbstractOWLViewComponent implements KgclRevi
     private void showPosition() {
         int row = table.getSelectedRow();
         int number = row < 0 || row >= model.getRowCount() ? 0 : model.itemNumber(row);
-        position.setText((number == 0 ? "\u2013" : numbers.format(number)) + " of "
-                         + numbers.format(model.getItemCount()));
+        int count = model.getItemCount();
+        // No list yet: nothing to count. A space keeps the label's height; its width is fixed.
+        position.setText(count == 0 ? " " : (number == 0 ? "\u2013" : numbers.format(number)) + " of "
+                         + numbers.format(count));
     }
 
     private void followSelected() {
